@@ -61,10 +61,12 @@ spi1_exit();
 현재 사용처: nRF24 (GPIO18=CE0/CSN, GPIO19/20/21=MISO/MOSI/SCLK 를 ALT4 로 전환,
 배선 변경 없음). GPIO16(CE2)은 미사용 — 두 번째 디바이스 CS 로 배정 가능.
 
-**DMA 버퍼 불필요**: `spi1` 은 `pibase` 의 GPIO 레지스터 접근만 쓰고
-DMA 버퍼 영역은 건드리지 않는다. 다만 `pibase_init()` 자체가 무조건
-`/dev/dma_buffer` 를 열므로, [`dma-buffer`](../dma-buffer/) 모듈은 여전히
-로드돼 있어야 한다.
+**하드웨어 SPI, 비트뱅 아님**: 클럭/데이터(SCK/MOSI/MISO)는 AUX SPI1
+하드웨어 레지스터(CNTL0/CNTL1/IO)가 직접 시프트한다 — 소프트웨어가 만드는
+건 CS(칩셀렉트) 토글뿐이다. `pibase` 는 CS 핀 GPIO 출력과 ALT4 핀먹스
+설정에만 쓰이고, DMA 버퍼 영역은 건드리지 않는다. 다만 `pibase_init()`
+자체가 무조건 `/dev/dma_buffer` 를 열므로, [`dma-buffer`](../dma-buffer/)
+모듈은 여전히 로드돼 있어야 한다.
 
 ## 빌드
 

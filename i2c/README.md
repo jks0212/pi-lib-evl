@@ -45,7 +45,10 @@ i2c1_exit();
 
 ## 주의
 
-DMA 버퍼 불필요 — `pibase` 의 GPIO 레지스터 접근만 쓴다. 다만
+**하드웨어 I2C, 비트뱅 아님**: 메인 전송 경로(`write`/`read`/`read_reg`
+/`read_regs`)는 BSC1 하드웨어 컨트롤러 레지스터(FIFO/제어/상태, 클럭
+스트레칭 타임아웃까지 HW 지원)를 직접 조작한다. 진짜 GPIO 비트뱅은
+`i2c1_bus_recover()` 하나뿐(SCL 강제 펄스 + STOP). DMA 버퍼는 쓰지 않지만,
 `pibase_init()` 이 무조건 `/dev/dma_buffer` 를 열므로
 [`dma-buffer`](../dma-buffer/) 모듈은 로드돼 있어야 한다.
 

@@ -15,8 +15,8 @@ pibase.c/h      공통 기반 — GPIO 레지스터 mmap, /dev/dma_buffer open+m
 pwm/            PWM + DShot + ESC 프로토콜
   esc_cal.c       ESC 스로틀 캘리브레이션 유틸리티
   motor_test.c    모터별 인터랙티브 출력 테스트 (Analog + DShot)
-spi/            SPI0(하드웨어, DMA) — IMU / SPI1(GPIO 비트뱅) — nRF24
-i2c/            I2C1 (GPIO 비트뱅) — ToF 등
+spi/            SPI0(하드웨어, DMA) — IMU / SPI1(하드웨어, CS만 GPIO) — nRF24
+i2c/            I2C1 (BSC1 하드웨어, bus_recover 만 GPIO 비트뱅) — ToF 등
 dma-buffer/     커널 모듈 (/dev/dma_buffer, 1MB uncached DMA 버퍼)
   read_dma_buffer.c   버퍼 hexdump 진단툴
 ```
@@ -36,8 +36,10 @@ dma-buffer (커널 모듈, /dev/dma_buffer)
         │              │
    pwm/dshot.c     spi/spi0.c (IMU, HW DMA)
 
-   spi/spi1.c(nRF24), i2c/i2c1.c(ToF) 는 pibase 의 GPIO 레지스터
-   접근만 쓰고 DMA 버퍼는 쓰지 않는다 — 그래도 모듈은 로드돼 있어야 함.
+   spi/spi1.c(nRF24) 는 AUX SPI1 하드웨어 레지스터로 직접 전송하고(CS만
+   GPIO), i2c/i2c1.c(ToF) 는 BSC1 하드웨어 레지스터로 직접 전송한다
+   (bus_recover 만 GPIO 비트뱅) — 둘 다 DMA 버퍼는 쓰지 않는다. 그래도
+   모듈은 로드돼 있어야 함(pibase_init() 이 무조건 염).
 ```
 
 ## 빌드
