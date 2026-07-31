@@ -2,6 +2,7 @@
 
 EVL(Xenomai 후속) 패치된 Raspberry Pi 용 실시간 하드웨어 라이브러리.
 실시간 애플리케이션이 소비하는 저수준 GPIO/PWM/SPI/I2C 접근 계층.
+일반 Raspberry Pi OS 에서도 사용 가능.
 
 ## 구조
 
