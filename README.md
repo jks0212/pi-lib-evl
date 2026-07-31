@@ -1,11 +1,11 @@
 # pi-lib-evl
 
 EVL(Xenomai 후속) 패치된 Raspberry Pi 용 실시간 하드웨어 라이브러리.
-드론 비행제어(`oob-cycle`)가 소비하는 저수준 GPIO/PWM/SPI/I2C 접근 계층.
+실시간 애플리케이션이 소비하는 저수준 GPIO/PWM/SPI/I2C 접근 계층.
 
 기존 [`pi-lib`](https://github.com/jks0212/pi-lib) 은 그대로 두고, 실사용 코드만
-정리해 이 리포로 새로 시작한다. `pwm/`, `spi/`, `i2c/` 는 102 기체에서 실제로
-쓰이는 파일만 담았고(예제/진단용 잡동사니 제거), `dma-buffer/` 커널 모듈은
+정리해 이 리포로 새로 시작한다. `pwm/`, `spi/`, `i2c/` 는 실제로 검증된
+파일만 담았고(예제/진단용 잡동사니 제거), `dma-buffer/` 커널 모듈은
 별도 리포([`pi-dma-buffer`](https://github.com/jks0212/pi-dma-buffer))에서
 이리로 들여왔다.
 
@@ -48,8 +48,7 @@ make            # pwm/ + dma-buffer/ 전체 빌드
 cd pwm && make  # 서브디렉토리 단독 빌드도 가능
 ```
 
-`spi/`, `i2c/` 는 독립 실행 예제가 없다 — 라이브러리 소스만 있고, 소비 측
-(`oob-cycle`)이 `.c` 파일을 직접 참조해서 자체 빌드에 포함시킨다.
+`spi/`, `i2c/` 는 독립 실행 예제가 없다 — 라이브러리 소스만 있고, 소비 측 애플리케이션이 `.c` 파일을 직접 참조해서 자체 빌드에 포함시킨다.
 
 `dma-buffer/` 는 커널 모듈이라 커널 헤더(`KDIR`)가 설치돼 있어야 빌드된다.
 
@@ -59,9 +58,8 @@ sudo insmod dma_buffer.ko
 ./read_dma_buffer          # 버퍼 hexdump 확인
 ```
 
-부팅 시 자동 로드가 필요하면 systemd 유닛(`oob-cycle` 쪽 예시:
-`/etc/systemd/system/oob-dma-buffer.service`)으로 `modprobe dma_buffer` 를
-`oob-cycle.service` 보다 먼저 실행하도록 구성한다.
+부팅 시 자동 로드가 필요하면 `modprobe dma_buffer` 를 앱 서비스보다 먼저
+실행하는 systemd 유닛을 둔다 (예시는 dma-buffer/README.md 참조).
 
 ## License
 
