@@ -3,8 +3,7 @@
 EVL(Xenomai 후속) 패치된 Raspberry Pi 용 실시간 하드웨어 라이브러리.
 실시간 애플리케이션이 소비하는 저수준 GPIO/PWM/SPI/I2C 접근 계층.
 
-기존 [`pi-lib`](https://github.com/jks0212/pi-lib) 은 그대로 두고, 실사용 코드만
-정리해 이 리포로 새로 시작한다. `pwm/`, `spi/`, `i2c/` 는 실제로 검증된
+실사용 코드만 정리해 구성했다. `pwm/`, `spi/`, `i2c/` 는 실제로 검증된
 파일만 담았고(예제/진단용 잡동사니 제거), `dma-buffer/` 커널 모듈은
 별도 리포([`pi-dma-buffer`](https://github.com/jks0212/pi-dma-buffer))에서
 이리로 들여왔다.
@@ -63,4 +62,8 @@ sudo insmod dma_buffer.ko
 
 ## License
 
-`dma-buffer/` 는 Unlicense(퍼블릭 도메인). 나머지는 별도 라이선스 파일 없음.
+MIT (루트 LICENSE). 단 `dma-buffer/dma_buffer.c` (커널 모듈)만 예외 —
+Linux 커널 모듈은 GPL 호환 라이선스를 선언해야 GPL-only 심볼을 쓸 수 있어
+`MODULE_LICENSE("GPL")` 을 그대로 유지한다 (SPDX: `GPL OR Unlicense`, 상세는
+dma-buffer/README.md 참조). 같은 디렉터리의 `read_dma_buffer.c` (유저스페이스
+진단툴)는 커널 제약이 없어 MIT.
