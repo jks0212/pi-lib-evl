@@ -106,9 +106,9 @@ int spi1_add_device(const Spi1DevCfg *cfg)
      * (spi1_transfer 참조). */
     uint32_t cntl0 = CNTL0_ENABLE | CNTL0_VAR_WIDTH | CNTL0_MSBF_OUT;
     /*
-     * PMW3901 uses mode 3: SCLK idles high and MISO is sampled on the rising
-     * edge.  CNTL0_IN_RISING selects that input edge; OUT_RISING would sample
-     * on the opposite edge and shift every received byte by one bit.
+     * mode 3: SCLK idles high and MISO is sampled on the rising edge.
+     * CNTL0_IN_RISING selects that input edge; OUT_RISING would sample on the
+     * opposite edge and shift every received byte by one bit.
      */
     cntl0 |= cfg->cpol
            ? (CNTL0_CPOL | CNTL0_IN_RISING | CNTL0_OUT_RISING)
@@ -132,14 +132,10 @@ int spi1_begin(int slot)
 
     spi1_dev_t *d = &s_dev[slot];
 
-    /* mode+speed(CNTL0/1) 재프로그램은 "직전 호출과 다른 디바이스로 바뀌었을 때만"
-     * 한다. 원래는 매 호출마다(같은 nRF24 를 반복 호출하는 경우까지) CLEARFIFO 를
-     * 껐다 켜며 재설정했는데, 이 재설정 자체가 매 전송마다 고정 오버헤드로 붙어서
-     * 하드웨어 SPI 로 바꾼 뒤에도 nrf24_rc_poll() 이 여전히 300µs대에 머무른 원인
-     * 중 하나였다(바이트당 시프트 시간은 줄었는데 호출당 고정비용이 안 줄었음).
-     * CLEARFIFO 는 원래 에러 복구용이지 정상 전송마다 필요한 게 아니다(같은
-     * 디바이스로 계속 통신할 땐 매번 걸 필요 없음 — Linux 드라이버도 매 메시지가
-     * 아니라 prepare_message 1회에서만 처리). */
+    /* mode+speed(CNTL0/1) 재프로그램은 직전 호출과 다른 디바이스로 바뀌었을
+     * 때만 한다 — 매 전송마다 재설정하면 호출당 고정 오버헤드가 붙는다.
+     * CLEARFIFO 는 에러 복구용이지 정상 전송마다 필요한 것이 아니다(Linux
+     * 드라이버도 매 메시지가 아니라 prepare_message 1회에서만 처리). */
     if (s_active_slot != slot) {
         s_aux_reg[AUX_SPI1_CNTL0] = d->cntl0_base | d->speed_field | CNTL0_CLEARFIFO;
         s_aux_reg[AUX_SPI1_CNTL1] = d->cntl1;

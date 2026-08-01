@@ -96,8 +96,8 @@ int init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx)
 void spi_set_clkdiv(int clk_div)
 {
     /* 런타임 SPI 클럭 분주 변경. 전송 사이에 호출. SPI freq = core_clk / clk_div.
-     * MPU9250 등 config 레지스터 접근(≤1MHz)과 센서 데이터 읽기(≤20MHz)의
-     * 클럭 한계가 달라, config 구간만 느리게 전환할 때 사용한다. */
+     * config 레지스터 접근과 대량 데이터 읽기의 클럭 한계가 다른 디바이스에서,
+     * config 구간만 느리게 전환할 때 사용한다. */
     if (!s_initialized) return;
     s_spi_reg[SPI_CLK] = (uint32_t)clk_div;
 }
@@ -127,8 +127,8 @@ int spi_poll_xfer(const uint8_t *tx, uint8_t *rx, size_t len)
 
     /* BCM SPI 의 DLEN 레지스터는 DMA 전용이지만, 이전 DMA 전송이 DLEN=N 을
      * 남긴 채 종료되면 poll 모드에서도 CS 가 N 바이트 동안 유지돼 TX FIFO 가
-     * 비어도 0x00 이 추가 전송된다. MPU9250 SPI auto-increment 로 인접
-     * 레지스터(GYRO_CONFIG 등)가 0x00 으로 오염되는 버그를 막는다.
+     * 비어도 0x00 이 추가 전송된다. auto-increment 를 쓰는 디바이스에서 인접
+     * 레지스터가 0x00 으로 오염되는 것을 막는다.
      * DLEN=0 은 TA 세팅 직전에 써야 하며, CLEAR_TX|CLEAR_RX|TA 는 원자적으로
      * 한 번에 써야 BCM2835 SPI 하드웨어가 올바르게 동작한다. */
     s_spi_reg[SPI_DLEN]   = 0;

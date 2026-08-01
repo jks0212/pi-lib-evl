@@ -28,7 +28,7 @@
 #define PHYS_BSC1_OFS   0x804000UL
 #define SDA_GPIO        2
 #define SCL_GPIO        3
-#define GPIO_ALT0       4           /* GPFSEL 인코딩 (pispi 와 동일) */
+#define GPIO_ALT0       4           /* GPFSEL 인코딩 */
 
 #define CLKT_DEFAULT    64          /* SCL사이클. @400kHz = 160µs */
 #define FIFO_DEPTH      16

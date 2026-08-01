@@ -25,15 +25,6 @@
 #include "pibase.h"
 #include <time.h>
 
-/* =========================================================================
- * pibase_busy_wait_ns — syscall 없는 busy-wait (>= ns 보장)
- *
- * clock_gettime(CLOCK_MONOTONIC) 은 aarch64 에서 vDSO 로 처리되어 커널 진입이
- * 없으므로, EVL OOB 스레드에서 호출해도 in-band 로 강등(relax)되지 않는다.
- * usleep/nanosleep 은 in-band syscall 이라 OOB 스레드를 매번 relax 시키므로
- * (주기적 ms 단위 지연/타이머 오버런 유발) 짧은 하드웨어 세틀 대기에는 이 함수를
- * 쓴다. CPU 주파수와 무관하게 항상 실제 경과시간 >= ns 를 보장한다.
- * ========================================================================= */
 void pibase_busy_wait_ns(long ns)
 {
     struct timespec t0, t1;
@@ -210,7 +201,7 @@ void pibase_dma_reset_ch(int ch)
 {
     volatile uint32_t *c = s_dma_chan(ch);
     c[REG_IDX(DMA_CS)] = DMA_CS_RESET;
-    pibase_busy_wait_ns(10000);   /* ~10us 세틀. usleep 과 달리 OOB-safe(no relax) */
+    pibase_busy_wait_ns(10000);
     c[REG_IDX(DMA_CS)] = 0;
 }
 

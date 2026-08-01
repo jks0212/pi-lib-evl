@@ -43,7 +43,7 @@
  *   Standard PWM  50 Hz  : 1000–2000 µs  (standard servo protocol)
  *   Standard PWM 100 Hz  : 1000–2000 µs
  *   Standard PWM 200 Hz  : 1000–2000 µs
- *   Standard PWM 400 Hz  : 1000–2000 µs  (common flight controller rate)
+ *   Standard PWM 400 Hz  : 1000–2000 µs
  *   OneShot125   2000 Hz :  125– 250 µs  (8× faster than standard)
  *   OneShot42    5000 Hz :   42–  84 µs  (24× faster than standard)
  */

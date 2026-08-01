@@ -111,8 +111,8 @@ int  init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx);
 
 /*
  * spi_set_clkdiv — change SPI clock divider at runtime (call between transfers).
- * Used to slow the bus for config-register access (e.g. MPU9250 ≤1 MHz) while
- * keeping a fast divider for sensor-data reads.  No-op before init_spi_module().
+ * Used to slow the bus for config-register access while keeping a fast divider
+ * for bulk data reads.  No-op before init_spi_module().
  */
 void spi_set_clkdiv(int clk_div);
 
@@ -156,13 +156,13 @@ int spi_dma_xfer(const uint8_t *tx, uint8_t *rx, uint32_t n);
  *                        Returns -1  if a DMA error occurred.
  *                        Returns -2  if transfer is still in progress.
  *
- * Typical pipelined usage inside a 1 ms OOB loop:
+ * Typical pipelined usage inside a periodic OOB loop:
  *
  *   [cycle N]
  *     spi_dma_collect(rx, n);   // instant — DMA finished during previous idle
- *     parse_imu(rx, ...);
- *     spi_dma_start(tx, n);     // kick next transfer; completes in ~15 µs
- *     ... do PWM work ...       // 1 ms idle: DMA runs in background
+ *     process(rx, ...);
+ *     spi_dma_start(tx, n);     // kick next transfer
+ *     ... other work ...        // DMA runs in background
  *
  * Note: spi_dma_start() must be called before the first spi_dma_collect().
  *       The first collect() after power-on will return -2 if called without
@@ -175,10 +175,8 @@ int spi_dma_collect(uint8_t *rx, uint32_t n);
  * spi_dma_start_ex — spi_dma_start() 와 동일하지만 RX/TX DMA 채널 리셋(각 ~10us
  * 세틀 busy-wait) 여부를 직접 제어한다. spi_dma_collect() 가 이미 두 채널의
  * 유휴 상태를 확인한 뒤에만 성공 처리하므로, 연속 호출 구간에서는
- * reset_channels=false 로 리셋을 생략해도 안전하다(imu_dup_check A/B 실측으로
- * DMA 에러/데이터 정합성에 영향 없음을 확인 — mpu9250.c/icm20948.c 의
- * dma_kick() 이 최초 1회 + 에러 발생 시에만 reset_channels=true 로 호출).
- * spi_dma_start() 는 항상 reset_channels=true 로 이 함수를 호출한다.
+ * reset_channels=false 로 리셋을 생략해도 안전하다. spi_dma_start() 는 항상
+ * reset_channels=true 로 이 함수를 호출한다.
  */
 int spi_dma_start_ex(const uint8_t *tx, uint32_t n, bool reset_channels);
 

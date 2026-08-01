@@ -32,9 +32,9 @@
  * i2c1 — BSC1 베어메탈 I2C 마스터 (GPIO2=SDA1 / GPIO3=SCL1, ALT0, 폴링)
  * =========================================================================
  * 커널 i2c-dev(ioctl) 경로 없이 BSC1 레지스터(base+0x804000)를 직접 mmap 해
- * 제어한다 — pispi/pipwm 과 동일한 원칙. 저속(~1kHz 폴링) 센서용.
+ * 제어한다. 저속(~1kHz 폴링) 센서용.
  *
- * ★ OOB-safe 규약 (oob-cycle 강등 이슈의 재발 방지가 이 모듈의 설계 목표):
+ * ★ OOB-safe 규약:
  *   - write/read/read_regs/bus_recover: syscall 0회. 레지스터 폴링 +
  *     clock_gettime(CLOCK_MONOTONIC, aarch64 vDSO 순수 메모리 읽기 —
  *     pibase_busy_wait_ns 와 동일 근거로 OOB-safe) 데드라인만 사용.
