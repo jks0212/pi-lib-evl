@@ -46,13 +46,6 @@ Mkfile.old
 dkms.conf
 
 # Build output binaries (no extension)
-debug_smi_diag
-example_both
 esc_cal
 motor_test
 read_dma_buffer
-example_pwm
-example_smi_dshot
-example_smi_pulse
-example_smi_raw_test
-example_spi
