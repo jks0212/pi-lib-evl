@@ -1,5 +1,8 @@
 # i2c
 
+> BSC1 레지스터를 직접 제어하는 베어메탈 I2C 마스터 — syscall 없이 동작해
+> 실시간 루프에서 직접 호출 가능.
+
 BSC1 베어메탈 I2C 마스터 (GPIO2=SDA1, GPIO3=SCL1, ALT0). 커널 `i2c-dev`(ioctl)
 경로를 쓰지 않고 BSC1 레지스터를 직접 mmap 해 폴링 방식으로 제어한다.
 저속(~1kHz 폴링) 센서용 — 예: ToF.

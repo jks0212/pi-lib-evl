@@ -1,5 +1,8 @@
 # dma-buffer
 
+> 물리 주소가 고정된 1MB uncached 버퍼를 유저스페이스에 mmap 시켜주는 커널
+> 모듈 — 하드웨어 DMA 디스크립터 구성의 전제 조건.
+
 `/dev/dma_buffer` 를 제공하는 커널 모듈. 1MB uncached(coherent) DMA 버퍼를
 부팅 시 한 번 할당해 캐릭터 디바이스로 노출한다.
 

@@ -1,7 +1,9 @@
 # pwm
 
-DMA→GPIO 방식으로 ESC 신호(Analog PWM/OneShot, Digital DShot)를 생성하는 라이브러리.
-Pi4 에서 SMI 가 불안정한 것과 달리 이 방식은 안정적으로 검증됨.
+> DMA→GPIO 방식 ESC 신호 생성 — Analog(PWM/OneShot)와 Digital(DShot)
+> 백엔드를 하나의 per-motor API 로 제공.
+
+Pi4 에서 SMI 가 불안정한 것과 달리 DMA→GPIO 방식은 안정적으로 검증됐다.
 
 ## 파일
 
