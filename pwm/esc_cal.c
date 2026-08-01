@@ -55,9 +55,6 @@
 #include "pibase.h"
 #include "pwm.h"
 
-/* =========================================================================
- * Signal Type Table
- * ========================================================================= */
 typedef struct {
     const char *name;
     int         freq_hz;
@@ -75,9 +72,6 @@ static const SignalType SIGNAL_TYPES[] = {
 };
 #define SIGNAL_TYPE_COUNT ((int)(sizeof(SIGNAL_TYPES) / sizeof(SIGNAL_TYPES[0])))
 
-/* =========================================================================
- * Constants
- * ========================================================================= */
 #define PWM_RANGE   10000   /* denominator for all signal types; gives 0.01% resolution */
 #define MAX_ESC     8
 
@@ -89,10 +83,6 @@ static const SignalType SIGNAL_TYPES[] = {
  * twitch an idle motor.
  */
 #define SAFE_END_MS 40
-
-/* =========================================================================
- * Helpers
- * ========================================================================= */
 
 /*
  * pulse_to_value — convert pulse width to pwm value.
@@ -111,7 +101,6 @@ static void set_all(const int gpios[], int count, int value)
     apply_pwm();
 }
 
-/* Flush stdin then block until user presses Enter. */
 static void wait_enter(const char *prompt)
 {
     printf("%s", prompt);
@@ -121,9 +110,6 @@ static void wait_enter(const char *prompt)
         ;
 }
 
-/* =========================================================================
- * Main
- * ========================================================================= */
 int main(void)
 {
     int gpios[MAX_ESC];
@@ -133,9 +119,6 @@ int main(void)
     printf("  ESC Throttle Range Calibration\n");
     printf("============================================================\n\n");
 
-    /* ------------------------------------------------------------------ *
-     * Signal type selection
-     * ------------------------------------------------------------------ */
     printf("Signal type:\n");
     for (int i = 0; i < SIGNAL_TYPE_COUNT; i++)
         printf("  %d. %s\n", i + 1, SIGNAL_TYPES[i].name);
@@ -149,9 +132,6 @@ int main(void)
     }
     const SignalType *sig = &SIGNAL_TYPES[choice - 1];
 
-    /* ------------------------------------------------------------------ *
-     * GPIO pin input
-     * ------------------------------------------------------------------ */
     printf("\nNumber of ESCs [1-%d]: ", MAX_ESC);
     fflush(stdout);
     if (scanf("%d", &gpio_count) != 1 || gpio_count < 1 || gpio_count > MAX_ESC) {
@@ -168,9 +148,6 @@ int main(void)
         }
     }
 
-    /* ------------------------------------------------------------------ *
-     * Configuration summary
-     * ------------------------------------------------------------------ */
     int val_max = pulse_to_value(sig->max_us, sig->freq_hz);
     int val_min = pulse_to_value(sig->min_us, sig->freq_hz);
 
@@ -183,9 +160,6 @@ int main(void)
     printf("  MIN pulse: %d µs  (value %d / %d)\n", sig->min_us, val_min, PWM_RANGE);
     printf("------------------------------------------------------------\n\n");
 
-    /* ------------------------------------------------------------------ *
-     * Hardware init
-     * ------------------------------------------------------------------ */
     if (init_pilib() < 0) {
         fprintf(stderr, "init_pilib failed\n");
         return 1;
@@ -210,9 +184,6 @@ int main(void)
         }
     }
 
-    /* ------------------------------------------------------------------ *
-     * STEP 1 — MAX throttle
-     * ------------------------------------------------------------------ */
     printf("============================================================\n");
     printf("  STEP 1 of 2 — MAX throttle signal active\n");
     printf("------------------------------------------------------------\n");
@@ -225,9 +196,6 @@ int main(void)
 
     wait_enter("\nPress Enter after you hear the HIGH beeps...");
 
-    /* ------------------------------------------------------------------ *
-     * STEP 2 — MIN throttle (triggers calibration)
-     * ------------------------------------------------------------------ */
     set_all(gpios, gpio_count, val_min);
 
     printf("\n============================================================\n");
@@ -239,9 +207,6 @@ int main(void)
 
     wait_enter("\nPress Enter after the calibration beeps finish...");
 
-    /* ------------------------------------------------------------------ *
-     * Done
-     * ------------------------------------------------------------------ */
     printf("\n============================================================\n");
     printf("  Calibration complete!\n");
     printf("  The ESC(s) throttle range is now saved.\n");

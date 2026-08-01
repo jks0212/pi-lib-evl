@@ -35,16 +35,12 @@
 #include <sys/mman.h>
 #include <sys/ioctl.h>
 
-/* =========================================================================
- * Raspberry Pi Physical Base Addresses
- * ========================================================================= */
 #define BUS_BASE_REG        0x7E000000UL
 
 #define BCM2835_BASE_REG    0x20000000UL  // Pi 1, Pi Zero
 #define BCM2837_BASE_REG    0x3F000000UL  // Pi 2, Pi 3, Pi Zero 2 W
 #define BCM2711_BASE_REG    0xFE000000UL  // Pi 4
 
-/* Peripheral physical addresses — resolved at runtime via pibase_phys_base_reg */
 #define PHYS_DMA_BASE       (pibase_phys_base_reg + 0x007000UL)
 #define PHYS_CLOCK_BASE     (pibase_phys_base_reg + 0x101000UL)
 #define PHYS_GPIO_BASE      (pibase_phys_base_reg + 0x200000UL)
@@ -57,16 +53,10 @@
 #define BUS_SPI0_FIFO       (BUS_SPI0_BASE + 0x04UL)
 #define BUS_PWM_BASE        (BUS_BASE_REG + 0x20C000UL)
 
-/* =========================================================================
- * Common Constants
- * ========================================================================= */
 #define PAGE_SIZE   0x1000
 #define MILLION     1000000
 #define REG_IDX(x)  ((x) / 4)
 
-/* =========================================================================
- * Device Tree Paths
- * ========================================================================= */
 #define PROC_DEVICE_TREE_PATH   "/proc/device-tree/model"
 #define SYS_DEVICE_TREE_PATH    "/sys/firmware/devicetree/base/model"
 
@@ -95,12 +85,10 @@
 #define DMA_BUF_IOCTL_GET_PHYS_ADDR _IOR(0xF0, 1, uint32_t)
 #define DMA_BUF_SIZE                (PAGE_SIZE * 256)   // 1 MB — matches driver
 
-#define SPI_BUF_OFFSET  0           // SPI region starts at byte 0
-#define PWM_BUF_OFFSET  PAGE_SIZE   // PWM region starts at byte 4096
+#define SPI_BUF_OFFSET  0
+#define PWM_BUF_OFFSET  PAGE_SIZE
 
-/* =========================================================================
- * DMA Register Offsets (byte offset from DMA channel base)
- * ========================================================================= */
+/* byte offset from DMA channel base */
 #define DMA_CS          0x00
 #define DMA_CB_AD       0x04
 #define DMA_TI          0x08
@@ -112,7 +100,7 @@
 #define DMA_DEBUG       0x20
 #define DMA_ENABLE      0xFF0
 
-#define DMA_CHAN_STRIDE  0x100      // byte offset between DMA channel registers
+#define DMA_CHAN_STRIDE  0x100
 
 /* DMA CS register bits */
 #define DMA_CS_RESET    (1u << 31)
@@ -120,9 +108,7 @@
 #define DMA_CS_ACTIVE   (1u << 0)
 #define DMA_CS_ERROR    (1u << 8)
 
-/* =========================================================================
- * GPIO Register Offsets (byte offset from GPIO base)
- * ========================================================================= */
+/* byte offset from GPIO base */
 #define GPFSEL0     0x00
 #define GPFSEL1     0x04
 #define GPFSEL2     0x08
@@ -136,9 +122,6 @@
 #define GPLEV0      0x34
 #define GPLEV1      0x38
 
-/* =========================================================================
- * Types
- * ========================================================================= */
 typedef enum {
     RP_NONE = 0,
     RP_UNKNOWN,
@@ -162,80 +145,38 @@ typedef struct {
     uint32_t unused;
 } DMA_CB __attribute__((aligned(32)));
 
-/* =========================================================================
- * Shared Runtime State (extern — defined in pibase.c)
- *
- * Sub-modules (pwm, spi) read pibase_phys_base_reg to resolve
- * the PHYS_* address macros at runtime.
- * ========================================================================= */
+/* PHYS_* 매크로가 런타임에 이 값으로 해석된다 — 정의는 pibase.c. */
 extern uint32_t pibase_phys_base_reg;
 extern int      pibase_clock_khz;
 
-/* =========================================================================
- * pibase Public API
- * ========================================================================= */
-
-/*
- * init_pilib — one-time common initialisation.
- *   Maps /dev/mem peripherals shared by all modules (DMA, GPIO).
- *   Allocates the DMA buffer via /dev/dma_buffer.
- *   Must be called before init_pwm_module() or init_spi_module().
- *
- * Returns 0 on success, -1 on error.
- */
+/* init_pwm_module()/init_spi_module() 보다 먼저 호출해야 한다. 0 / -1. */
 int  init_pilib(void);
 
-/* Release all resources acquired by init_pilib(). Call after all modules. */
+/* 모든 모듈을 종료한 뒤 호출한다. */
 void exit_pilib(void);
 
-/* Convert a virtual pointer inside the DMA buffer to its 32-bit bus address. */
 uint32_t pibase_convert_to_bus_addr(void *ptr);
-
-/* Return base pointer of the SPI region within the DMA buffer. */
 void *pibase_get_spi_buf(void);
-
-/* Return base pointer of the PWM region within the DMA buffer. */
 void *pibase_get_pwm_buf(void);
-
-/* Return pointer to the mapped DMA register block. */
 volatile uint32_t *pibase_get_dma_reg(void);
-
-/* Return pointer to the mapped GPIO register block. */
 volatile uint32_t *pibase_get_gpio_reg(void);
 
-/*
- * DMA channel helpers used by pwm and spi.
- *   pibase_dma_enable_ch  — set the global DMA_ENABLE bit for the channel.
- *   pibase_dma_reset_ch   — assert reset, wait, clear.
- *   pibase_dma_start_ch   — load CB address and set ACTIVE.
- *   pibase_dma_wait_ch    — spin until done; returns 0, -1 (error), -2 (timeout).
- *                           Uses usleep() — NOT safe in OOB context.
- *   pibase_dma_active_ch  — returns 1 if channel is still running, 0 if done.
- *                           Pure register read — safe in OOB context.
- *   pibase_dma_error_ch   — returns 1 if channel has an error flag set.
- *                           Pure register read — safe in OOB context.
- */
-/* Busy-wait at least `ns` nanoseconds without any syscall (clock_gettime is a
- * vDSO read on aarch64), so it is safe to call from an EVL OOB thread without
- * triggering an in-band switch. Use instead of usleep() in OOB-reachable paths. */
+/* syscall 없이 `ns` 이상 busy-wait 한다(clock_gettime 은 aarch64 vDSO 읽기).
+ * EVL OOB 스레드에서 in-band 강등 없이 호출할 수 있어, OOB 경로에서는
+ * usleep() 대신 이것을 쓴다. */
 void pibase_busy_wait_ns(long ns);
 
 void pibase_dma_enable_ch(int ch);
 void pibase_dma_reset_ch(int ch);
 void pibase_dma_start_ch(int ch, uint32_t cb_bus_addr);
+
+/* usleep() 사용 — OOB 컨텍스트에서 안전하지 않다. 0 / -1(에러) / -2(타임아웃). */
 int  pibase_dma_wait_ch(int ch, int timeout_us);
+
+/* 순수 레지스터 읽기 — OOB 안전. */
 int  pibase_dma_active_ch(int ch);
 int  pibase_dma_error_ch(int ch);
 
-/*
- * GPIO helpers
- *   pibase_gpio_set_mode_input  — set GPFSEL to input (000).
- *   pibase_gpio_set_mode_output — set GPFSEL to output (001).
- *   pibase_gpio_set_alt         — set GPFSEL to ALT function.
- *   pibase_gpio_set             — write GPSET0.
- *   pibase_gpio_clear           — write GPCLR0.
- *   pibase_gpio_clear_mask      — write a bitmask to GPCLR0.
- */
 void pibase_gpio_set_mode_input(int gpio);
 void pibase_gpio_set_mode_output(int gpio);
 void pibase_gpio_set_alt(int gpio, uint32_t alt);
@@ -243,12 +184,8 @@ void pibase_gpio_set(int gpio);
 void pibase_gpio_clear(int gpio);
 void pibase_gpio_clear_mask(uint32_t mask);
 
-/* Pi version queries */
 PiVersion pibase_detect_version(void);
 
-/* =========================================================================
- * Inline helper: map a physical address range into user space
- * ========================================================================= */
 #ifdef __cplusplus
 extern "C" {
 #endif

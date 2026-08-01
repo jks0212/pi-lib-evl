@@ -35,28 +35,17 @@ void pibase_busy_wait_ns(long ns)
              + (t1.tv_nsec - t0.tv_nsec) < ns);
 }
 
-/* =========================================================================
- * Shared Runtime State (extern in pibase.h)
- * ========================================================================= */
 uint32_t pibase_phys_base_reg;
 int      pibase_clock_khz;
 
-/* =========================================================================
- * File-scope State
- * ========================================================================= */
 static bool             s_initialized = false;
 
-/* DMA buffer */
 static void            *s_dma_buf   = NULL;
 static uint32_t         s_phys_addr = 0;
 
-/* Peripheral register maps shared by all modules */
 static volatile uint32_t *s_dma_reg  = NULL;
 static volatile uint32_t *s_gpio_reg = NULL;
 
-/* =========================================================================
- * Pi Version Detection
- * ========================================================================= */
 PiVersion pibase_detect_version(void)
 {
     FILE *fp = fopen(PROC_DEVICE_TREE_PATH, "r");
@@ -102,9 +91,6 @@ static void s_set_base_addresses(void)
     fprintf(stderr, "pibase: unsupported Pi version %d\n", v);
 }
 
-/* =========================================================================
- * DMA Buffer
- * ========================================================================= */
 static int s_init_dmabuf(void)
 {
     int fd = open(DEVICE_PATH_NAME, O_RDWR | O_SYNC);
@@ -140,9 +126,6 @@ static void s_exit_dmabuf(void)
     s_phys_addr = 0;
 }
 
-/* =========================================================================
- * Peripheral Register Mapping (DMA + GPIO only — shared by all modules)
- * ========================================================================= */
 static int s_map_registers(void)
 {
 #define MAP_OR_FAIL(ptr, addr) \
@@ -168,9 +151,6 @@ static void s_unmap_registers(void)
     if (s_gpio_reg) { munmap((void *)s_gpio_reg, PAGE_SIZE); s_gpio_reg = NULL; }
 }
 
-/* =========================================================================
- * Public Accessors
- * ========================================================================= */
 uint32_t pibase_convert_to_bus_addr(void *ptr)
 {
     uintptr_t offset = (uintptr_t)ptr - (uintptr_t)s_dma_buf;
@@ -183,9 +163,6 @@ void *pibase_get_pwm_buf(void)  { return (char *)s_dma_buf + PWM_BUF_OFFSET; }
 volatile uint32_t *pibase_get_dma_reg(void)  { return s_dma_reg;  }
 volatile uint32_t *pibase_get_gpio_reg(void) { return s_gpio_reg; }
 
-/* =========================================================================
- * DMA Channel Helpers
- * ========================================================================= */
 static volatile uint32_t *s_dma_chan(int ch)
 {
     return (volatile uint32_t *)((uint8_t *)s_dma_reg + (ch * DMA_CHAN_STRIDE));
@@ -240,9 +217,6 @@ int pibase_dma_error_ch(int ch)
     return (s_dma_chan(ch)[REG_IDX(DMA_CS)] & DMA_CS_ERROR) ? 1 : 0;
 }
 
-/* =========================================================================
- * GPIO Helpers
- * ========================================================================= */
 void pibase_gpio_set_mode_input(int gpio)
 {
     int fsel  = gpio / 10;
@@ -282,9 +256,6 @@ void pibase_gpio_clear_mask(uint32_t mask)
     s_gpio_reg[REG_IDX(GPCLR0)] = mask;
 }
 
-/* =========================================================================
- * init_pilib / exit_pilib
- * ========================================================================= */
 int init_pilib(void)
 {
     if (s_initialized) return 0;

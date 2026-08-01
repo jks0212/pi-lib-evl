@@ -43,18 +43,12 @@
  * (tail+1)은 세 번째 버퍼여야 충돌이 없다. */
 #define DSHOT_NBUF        3
 
-/* =========================================================================
- * DMA 버퍼 (PWM 영역) — CB 먼저(32-정렬), 뒤에 dummy/gpio 값
- * ========================================================================= */
 typedef struct {
     DMA_CB   cb[CB_PER_FRAME];              /* [0] 32-정렬 */
     uint32_t dummy;                         /* delay src (임의값) */
     uint32_t gpio_val[EV_PER_FRAME];        /* 이벤트별 GPIO 마스크 */
 } __attribute__((aligned(32))) DshotDmaBuf; /* 배열 원소도 32-정렬 유지 */
 
-/* =========================================================================
- * File-scope state
- * ========================================================================= */
 static bool     s_initialized = false;
 static int      s_count       = 0;
 static int      s_gpios[DSHOT_MAX_MOTORS];
@@ -91,14 +85,10 @@ static int       s_idle_us       = 0;   /* period - frame_high */
 static int       s_frame_hz  = 0;
 static int       s_period_us = 0;       /* 1e6 / s_frame_hz */
 
-/* GPIO 레지스터 버스 주소 */
 #define BUS_GPSET0   (BUS_GPIO_BASE + GPSET0)
 #define BUS_GPCLR0   (BUS_GPIO_BASE + GPCLR0)
 #define BUS_FIF1     (BUS_PWM_BASE + PWM_FIF1)
 
-/* =========================================================================
- * DShot 프레임 인코딩
- * ========================================================================= */
 static uint16_t build_frame(uint16_t value)
 {
     uint16_t packet = (uint16_t)((value & 0x7FF) << 1);   /* telem=0 */
@@ -106,9 +96,6 @@ static uint16_t build_frame(uint16_t value)
     return (uint16_t)((packet << 4) | crc);
 }
 
-/* =========================================================================
- * PWM 1MHz 페이서 구성 (pwm 계승)
- * ========================================================================= */
 static void s_start_pwm_pacer(void)
 {
     int div = pibase_clock_khz / 1000;   /* → 1 MHz */
@@ -252,9 +239,6 @@ static void s_build(DshotDmaBuf *b, const uint16_t *values)
     __sync_synchronize();
 }
 
-/* =========================================================================
- * Public API
- * ========================================================================= */
 /* idle 갭 하한 — ESC 프레임 경계 리셋 마진(경험적 안전선). 이 미만으로
  * 좁히려면 해당 ESC 에서 프레임 동기 유지를 스코프로 실측 후 낮출 것. */
 #define DSHOT_MIN_IDLE_US 20

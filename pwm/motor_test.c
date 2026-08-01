@@ -60,9 +60,6 @@ static void flush_line(void)
         ;
 }
 
-/* =========================================================================
- * Motor State
- * ========================================================================= */
 static int          s_gpios[MAX_MOTORS];
 static int          s_motor_count;
 static EscProtoCtx *s_esc;
@@ -86,17 +83,14 @@ static void print_status(void)
                i < s_motor_count - 1 ? "  " : "\n");
 }
 
-/* =========================================================================
- * Main
- * ========================================================================= */
 int main(void)
 {
     printf("============================================================\n");
     printf("  Motor Output Test  (Analog PWM/OneShot + DShot150/300)\n");
     printf("============================================================\n\n");
 
-    /* --- Signal type selection (menu built from esc_protocols' own table,
-     * so newly added protocols show up automatically) --- */
+    /* 메뉴는 esc_protocols 의 테이블에서 만들어진다 — 프로토콜을 추가하면
+     * 여기 손대지 않아도 자동으로 나타난다. */
     printf("Signal type:\n");
     for (int i = 0; i < ESC_PROTO_COUNT; i++)
         printf("  %d. %s\n", i + 1, esc_proto_name((EscProto)i));
@@ -110,7 +104,6 @@ int main(void)
     }
     EscProto proto = (EscProto)(choice - 1);
 
-    /* --- GPIO pin input --- */
     printf("\nNumber of motors [1-%d]: ", MAX_MOTORS);
     fflush(stdout);
     if (scanf("%d", &s_motor_count) != 1 ||
@@ -129,7 +122,6 @@ int main(void)
     }
     flush_line();  /* consume trailing newline before fgets loop */
 
-    /* --- Init hardware --- */
     if (init_pilib() < 0) {
         fprintf(stderr, "init_pilib failed\n");
         return 1;
@@ -142,7 +134,6 @@ int main(void)
     }
     int digital = esc_proto_is_digital(s_esc);
 
-    /* --- Summary --- */
     printf("\n------------------------------------------------------------\n");
     printf("  Signal : %s\n", esc_proto_name(proto));
     printf("  GPIO(s): ");
@@ -166,7 +157,6 @@ int main(void)
                "  ⚠ 프로펠러 제거 상태에서만 테스트하세요.\n");
     printf("------------------------------------------------------------\n\n");
 
-    /* --- Interactive control loop --- */
     char line[64];
 
     while (1) {
@@ -177,14 +167,11 @@ int main(void)
         if (!fgets(line, sizeof(line), stdin))
             break;
 
-        /* strip trailing newline */
         line[strcspn(line, "\n")] = '\0';
 
-        /* quit */
         if (strcmp(line, "q") == 0 || strcmp(line, "Q") == 0)
             break;
 
-        /* re-arm at idle */
         if (strcmp(line, "arm") == 0) {
             if (esc_proto_arm(s_esc) < 0)
                 printf("  [!] arm failed\n");
@@ -193,13 +180,11 @@ int main(void)
             continue;
         }
 
-        /* register dump */
         if (strcmp(line, "state") == 0) {
             esc_proto_dump(s_esc);
             continue;
         }
 
-        /* "all <value>" */
         int val;
         if (sscanf(line, "all %d", &val) == 1) {
             if (!value_ok(val)) {
@@ -216,7 +201,6 @@ int main(void)
             continue;
         }
 
-        /* "<gpio> <value>" */
         int gpio;
         if (sscanf(line, "%d %d", &gpio, &val) == 2) {
             int registered = 0;
@@ -244,7 +228,6 @@ int main(void)
             printf("  [?] Usage: <gpio> <value>  |  all <value>  |  arm  |  state  |  q\n");
     }
 
-    /* --- Shutdown --- */
     printf("\nStopping all motors...\n");
     esc_proto_deinit(s_esc);
     exit_pilib();

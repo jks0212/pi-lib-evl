@@ -66,9 +66,6 @@ static const EscProtoInfo PROTO_TABLE[ESC_PROTO_COUNT] = {
                                 8000, 48, 2047, 1, DSHOT_SPEED_300 },
 };
 
-/* =========================================================================
- * Internal context
- * ========================================================================= */
 #define PWM_RANGE 10000
 
 struct EscProtoCtx {
@@ -78,9 +75,6 @@ struct EscProtoCtx {
     int                 count;
 };
 
-/* =========================================================================
- * Helpers
- * ========================================================================= */
 static int pulse_to_value(int pulse_us, int freq_hz)
 {
     return (int)((int64_t)pulse_us * freq_hz * PWM_RANGE / 1000000);
@@ -95,9 +89,6 @@ static int find_motor(const EscProtoCtx *ctx, int gpio)
     return -1;
 }
 
-/* =========================================================================
- * Init / teardown
- * ========================================================================= */
 EscProtoCtx *esc_proto_init(EscProto proto, const int *gpios, int count)
 {
     if (proto < 0 || proto >= ESC_PROTO_COUNT) {
@@ -116,7 +107,6 @@ EscProtoCtx *esc_proto_init(EscProto proto, const int *gpios, int count)
         }
     }
 
-    // EscProtoCtx *ctx = calloc(1, sizeof(*ctx));
     EscProtoCtx *ctx = malloc(sizeof(*ctx));
     if (!ctx) return NULL;
     memset(ctx, 0, sizeof(*ctx));
@@ -202,10 +192,6 @@ void esc_proto_deinit(EscProtoCtx *ctx)
      * already settled LOW *before* we stop. Then exit_pwm_module(0) stops PWM,
      * resets the DMA channel, and drives the pins low with no dwell in between,
      * leaving no window in which a frozen HIGH level could be held.
-     *
-     * (The original code passed SAFE_END_MILLIS straight to exit_pwm_module,
-     * where it sat *between* the DMA reset and the pin-low drive — holding
-     * whatever level the pin happened to freeze at for that entire time.)
      */
     for (int i = 0; i < ctx->count; i++)
         set_pwm_value(ctx->gpios[i], 0);
@@ -218,9 +204,6 @@ void esc_proto_deinit(EscProtoCtx *ctx)
     free(ctx);
 }
 
-/* =========================================================================
- * Motor control
- * ========================================================================= */
 int esc_proto_set(EscProtoCtx *ctx, int gpio, int pulse_us)
 {
     if (!ctx) return -1;
@@ -240,8 +223,6 @@ int esc_proto_set(EscProtoCtx *ctx, int gpio, int pulse_us)
         return -1;
     }
 
-    /* Digital: just buffer the DShot value; hardware emit happens in apply().
-     * Analog: program the pwm value immediately (apply() restarts the DMA). */
     if (!ctx->proto->digital)
         set_pwm_value(gpio, pulse_to_value(pulse_us, ctx->proto->freq_hz));
     ctx->current_us[idx] = pulse_us;
@@ -318,9 +299,6 @@ int esc_proto_stop(EscProtoCtx *ctx)
     return apply_pwm();
 }
 
-/* =========================================================================
- * Info / query
- * ========================================================================= */
 int esc_proto_min_us(const EscProtoCtx *ctx)
 {
     return ctx ? ctx->proto->min_us : -1;

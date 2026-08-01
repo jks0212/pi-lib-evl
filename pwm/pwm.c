@@ -24,9 +24,6 @@
 
 #include "pwm.h"
 
-/* =========================================================================
- * File-scope State
- * ========================================================================= */
 static bool     s_initialized    = false;
 static bool     s_waveform_started = false;
 static int      s_waveform_period  = 0;
@@ -38,7 +35,6 @@ static DMA_CB    *s_prev_dma_cbs = NULL;
 static DMA_CB    *s_prev_last_cb = NULL;
 static Wave       s_waves[WAVE_NUM];
 
-/* PWM/Clock register maps (PWM-module-private) */
 static volatile uint32_t *s_pwm_reg   = NULL;
 static volatile uint32_t *s_clock_reg = NULL;
 
@@ -64,7 +60,6 @@ static void *s_get_gpio_buff(BufferIdx buf_i)
 
 static void *s_get_dma_cb_buff(BufferIdx buf_i)
 {
-    /* base = end of all three GPIO buffers */
     char *base = (char *)s_get_gpio_buff(BUF_2) +
                  sizeof(uint32_t) * CB_MAX * 2;
     size_t stride = sizeof(DMA_CB) * (CB_MAX + 1);
@@ -73,14 +68,10 @@ static void *s_get_dma_cb_buff(BufferIdx buf_i)
 
 static void *s_get_dummy_buff(void)
 {
-    /* immediately after the three DMA CB buffers */
     return (char *)s_get_dma_cb_buff(BUF_2) +
            sizeof(DMA_CB) * (CB_MAX + 1);
 }
 
-/* =========================================================================
- * DMA Channel 5 Helpers (PWM-specific)
- * ========================================================================= */
 static volatile uint32_t *s_dma_chan_reg(void)
 {
     return (volatile uint32_t *)
@@ -112,7 +103,6 @@ static void s_stop_dma(int millis)
 {
     volatile uint32_t *c = s_dma_chan_reg();
     c[REG_IDX(DMA_CS)] = DMA_CS_RESET;
-    // usleep(10);
     usleep(1000 * millis); // wait for any waveforms end (END flag set)
 }
 
@@ -121,18 +111,13 @@ static uint32_t s_get_dma_cb_ad(void)
     return s_dma_chan_reg()[REG_IDX(DMA_CB_AD)];
 }
 
-/* =========================================================================
- * PWM Clock + Hardware
- * ========================================================================= */
 static void s_init_pwm(void)
 {
     int div = pibase_clock_khz / 1000;
 
-    /* stop PWM */
     s_pwm_reg[REG_IDX(PWM_CTL)] = 0;
     usleep(10);
 
-    /* configure CM_PWM clock: stop → set divider → start with MASH=0 */
     s_clock_reg[REG_IDX(CM_PWMCTL)] = CM_PASSWORD | (1 << 5);   // KILL
     usleep(10);
     s_clock_reg[REG_IDX(CM_PWMDIV)] = CM_PASSWORD | (div << 12);
@@ -157,9 +142,6 @@ static void s_stop_pwm(void)
     usleep(10);
 }
 
-/* =========================================================================
- * Wave Helpers
- * ========================================================================= */
 static int s_gcd(int a, int b)
 {
     while (b) { int t = b; b = a % b; a = t; }
@@ -221,9 +203,6 @@ static void s_clear_all_waves(void)
     pibase_gpio_clear_mask(mask);
 }
 
-/* =========================================================================
- * Validation
- * ========================================================================= */
 static int s_validate_gpio(int gpio)
 {
     if (gpio < MIN_GPIO_NUM || gpio > MAX_GPIO_NUM) {
@@ -255,9 +234,6 @@ static int s_validate_range(int range)
     return 0;
 }
 
-/* =========================================================================
- * Waveform Generation
- * ========================================================================= */
 static bool s_is_staying_previous_buffer(void)
 {
     if (!s_prev_dma_cbs) return false;
@@ -290,7 +266,6 @@ static void s_start_waveform(DMA_CB *dma_cb)
     s_waveform_started = true;
 }
 
-/* --- select next triple buffer slot --- */
 static void s_next_buffer(DMA_CB **dma_cbs, uint32_t **gpios)
 {
     switch (s_buffer_idx) {
@@ -600,9 +575,6 @@ static int s_update_synced_waveform(int freq)
     return 0;
 }
 
-/* =========================================================================
- * set_frequency — internal; rebuilds spot arrays after frequency change
- * ========================================================================= */
 static int s_set_frequency(int gpio, int freq)
 {
     /* Simulate the change on a temporary wave array to check CB budget */
@@ -626,7 +598,6 @@ static int s_set_frequency(int gpio, int freq)
         return -1;
     }
 
-    /* Apply to real wave array */
     Wave *target     = s_get_wave(gpio);
     target->freq     = freq;
     target->range_value = 0;
@@ -658,14 +629,10 @@ static int s_set_frequency(int gpio, int freq)
     return 0;
 }
 
-/* =========================================================================
- * Public API
- * ========================================================================= */
 int init_pwm_module(void)
 {
     if (s_initialized) return 0;
 
-    /* Map Clock and PWM registers (additional to pibase's DMA+GPIO) */
 #define MAP_OR_FAIL(ptr, addr) \
     do { \
         (ptr) = pibase_map_segment((uint32_t)(addr), PAGE_SIZE); \

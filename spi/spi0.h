@@ -27,9 +27,7 @@
 
 #include "pibase.h"
 
-/* =========================================================================
- * SPI0 Register Offsets (word index — offset = index × 4)
- * ========================================================================= */
+/* word index — offset = index × 4 */
 #define SPI_CS_REG  0   // 0x00 — Control and Status
 #define SPI_FIFO    1   // 0x04 — TX/RX FIFO
 #define SPI_CLK     2   // 0x08 — Clock divider
@@ -52,9 +50,6 @@
  */
 #define SPI_DMA_HDR(len, cs) ((((uint32_t)(len)) << 16) | ((cs) & 0xFFFFu))
 
-/* =========================================================================
- * SPI DMA Transfer Info Bits
- * ========================================================================= */
 #define SPI_TI_SRC_INC      (1u << 8)
 #define SPI_TI_SRC_DREQ     (1u << 10)
 #define SPI_TI_DEST_INC     (1u << 4)
@@ -88,96 +83,39 @@
 
 #define SPI_MAX_XFER     256    // max bytes per DMA SPI transfer
 
-/* =========================================================================
- * SPI Module Public API
- * =========================================================================
- * Call init_pilib() before init_spi_module().
- * Call exit_spi_module() before exit_pilib().
- * ========================================================================= */
-
-/*
- * init_spi_module — Initialise SPI0 hardware and DMA channels.
+/* init_pilib() 이후 호출하고, exit_pilib() 이전에 exit_spi_module() 을 부른다.
  *
- * @clk_div:    SPI clock divider.  SPI freq = core_clk / clk_div.
- *              e.g. 200 → 1 MHz on a 200 MHz core.
- * @dma_ch_tx:  DMA channel for SPI TX.  Recommend SPI_DEFAULT_DMA_CH_TX (6).
- * @dma_ch_rx:  DMA channel for SPI RX.  Recommend SPI_DEFAULT_DMA_CH_RX (7).
- *
- * NOTE: DMA channel 5 is reserved for pwm.  Do not pass 5 here.
- *
- * Returns 0 on success, -1 on error.
- */
+ * clk_div: SPI freq = core_clk / clk_div (200 MHz 코어에서 200 → 1 MHz).
+ * ⚠ DMA 채널 5 는 pwm 전용 — 여기에 5 를 넘기지 말 것.
+ * 반환 0 / -1. */
 int  init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx);
 
-/*
- * spi_set_clkdiv — change SPI clock divider at runtime (call between transfers).
- * Used to slow the bus for config-register access while keeping a fast divider
- * for bulk data reads.  No-op before init_spi_module().
- */
+/* 전송 사이에 호출. config 레지스터 접근과 대량 데이터 읽기의 클럭 한계가
+ * 다른 디바이스에서 config 구간만 느리게 전환할 때 쓴다. init 전에는 no-op. */
 void spi_set_clkdiv(int clk_div);
 
-/* Stop SPI, release register map, reset DMA channels. */
 void exit_spi_module(void);
 
-/*
- * spi_poll_xfer — Blocking (CPU-polling) SPI transfer.
- * Use for low-rate register access during device initialisation.
- *
- * @tx:  Transmit buffer (len bytes).
- * @rx:  Receive  buffer (len bytes); may be NULL to discard received data.
- * @len: Number of bytes.
- *
- * Returns 0 on success, -1 on error.
- */
+/* CPU 폴링 블로킹 전송. rx 는 NULL 이면 수신을 버린다. 0 / -1. */
 int spi_poll_xfer(const uint8_t *tx, uint8_t *rx, size_t len);
 
-/*
- * spi_dma_xfer — DMA-driven SPI transfer (TX and RX run concurrently).
- * Blocks until completion via usleep() — NOT safe in OOB context.
- *
- * @tx:  Transmit buffer (n bytes).
- * @rx:  Receive  buffer (n bytes).
- * @n:   Number of bytes.  1 ≤ n ≤ SPI_MAX_XFER (256).
- *
- * Returns 0 on success, -1 on DMA error, -2 on timeout.
- */
+/* TX/RX DMA 동시 구동. usleep() 으로 완료까지 블로킹 — OOB 에서 안전하지 않다.
+ * 1 ≤ n ≤ SPI_MAX_XFER. 0 / -1(DMA 에러) / -2(타임아웃). */
 int spi_dma_xfer(const uint8_t *tx, uint8_t *rx, uint32_t n);
 
 /*
- * OOB-safe non-blocking DMA SPI API — use these two together in an OOB loop:
- *
- *   spi_dma_start()   — Arms SPI hardware and kicks off TX+RX DMA channels.
- *                        Returns immediately without waiting for completion.
- *                        Safe to call from OOB context.
- *
- *   spi_dma_collect() — Checks DMA_CS registers (no syscall, pure spin if
- *                        still running).  Copies RX data out on success.
- *                        Returns  0  if transfer complete and data is valid.
- *                        Returns -1  if a DMA error occurred.
- *                        Returns -2  if transfer is still in progress.
- *
- * Typical pipelined usage inside a periodic OOB loop:
- *
- *   [cycle N]
- *     spi_dma_collect(rx, n);   // instant — DMA finished during previous idle
- *     process(rx, ...);
- *     spi_dma_start(tx, n);     // kick next transfer
- *     ... other work ...        // DMA runs in background
- *
- * Note: spi_dma_start() must be called before the first spi_dma_collect().
- *       The first collect() after power-on will return -2 if called without
- *       a preceding start().
+ * OOB 안전 논블로킹 쌍 — 루프에서 start 와 collect 를 짝지어 쓴다. start 는
+ * 완료를 기다리지 않고 즉시 반환하고, collect 는 DMA_CS 를 읽어(syscall 없음)
+ * 완료됐을 때만 RX 를 복사한다.
+ *   collect 반환: 0(완료) / -1(DMA 에러) / -2(진행 중)
+ * 첫 collect() 이전에 반드시 start() 가 선행돼야 한다 — 아니면 -2 가 난다.
  */
 int spi_dma_start(const uint8_t *tx, uint32_t n);
 int spi_dma_collect(uint8_t *rx, uint32_t n);
 
-/*
- * spi_dma_start_ex — spi_dma_start() 와 동일하지만 RX/TX DMA 채널 리셋(각 ~10us
- * 세틀 busy-wait) 여부를 직접 제어한다. spi_dma_collect() 가 이미 두 채널의
- * 유휴 상태를 확인한 뒤에만 성공 처리하므로, 연속 호출 구간에서는
- * reset_channels=false 로 리셋을 생략해도 안전하다. spi_dma_start() 는 항상
- * reset_channels=true 로 이 함수를 호출한다.
- */
+/* spi_dma_start() 와 같되 DMA 채널 리셋(각 ~10us 세틀 busy-wait) 여부를 고른다.
+ * collect() 가 두 채널의 유휴를 확인한 뒤에만 성공 처리하므로, 연속 호출
+ * 구간에서는 reset_channels=false 로 생략해도 안전하다. */
 int spi_dma_start_ex(const uint8_t *tx, uint32_t n, bool reset_channels);
 
 #endif /* SPI0_H */

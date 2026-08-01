@@ -33,9 +33,6 @@
 #define CLKT_DEFAULT    64          /* SCL사이클. @400kHz = 160µs */
 #define FIFO_DEPTH      16
 
-/* =========================================================================
- * File-scope state
- * ========================================================================= */
 static volatile uint32_t *s_reg      = NULL;
 static int      s_scl_hz    = 0;
 static int      s_core_hz   = 0;
@@ -69,9 +66,6 @@ static inline uint64_t s_budget_ns(int len)
     return 2 * (bits * 1000000000ULL / (uint64_t)s_scl_hz) + 300000ULL;
 }
 
-/* =========================================================================
- * 공통 헬퍼
- * ========================================================================= */
 /* 에러 경로 정리: 진행 중 전송 중단 + FIFO 클리어 + 래치 상태 클리어 +
  * 엔진 idle 복귀 대기. OOB-safe(유한 폴링).
  *
@@ -94,7 +88,6 @@ static void s_fail_cleanup(uint32_t st_snapshot)
     s_reg[REG_IDX(I2C_S)] = I2C_S_CLKT | I2C_S_ERR | I2C_S_DONE;
 }
 
-/* 전송 준비: FIFO/래치 클리어 + 주소/길이 설정 */
 static void s_setup_xfer(uint8_t addr, int len)
 {
     s_reg[REG_IDX(I2C_C)]    = I2C_C_I2CEN | I2C_C_CLEAR;
@@ -103,7 +96,6 @@ static void s_setup_xfer(uint8_t addr, int len)
     s_reg[REG_IDX(I2C_DLEN)] = (uint32_t)len;
 }
 
-/* RX 드레인: FIFO 에 있는 만큼 buf 로 옮긴다 (폴링 없음, 있는 것만) */
 static inline int s_drain_rx(uint8_t *buf, int got, int len)
 {
     while (got < len && (s_reg[REG_IDX(I2C_S)] & I2C_S_RXD))
@@ -111,8 +103,6 @@ static inline int s_drain_rx(uint8_t *buf, int got, int len)
     return got;
 }
 
-/* 읽기 본체: READ|ST 이후 DONE 까지 드레인. write 계열과 read_regs 가 공유.
- * 반환: I2C1_OK / 음수. */
 static int s_read_body(uint8_t *buf, int len, uint64_t deadline)
 {
     int got = 0;
@@ -136,9 +126,6 @@ static int s_read_body(uint8_t *buf, int len, uint64_t deadline)
     return (got == len) ? I2C1_OK : I2C1_ESHORT;
 }
 
-/* =========================================================================
- * Public — 전송 계열 (OOB-safe)
- * ========================================================================= */
 int i2c1_write(uint8_t addr, const uint8_t *buf, int len)
 {
     /* len==0(주소-only 프로브) 금지 — BSC 는 0-길이 전송을 지원하지 않아
@@ -200,7 +187,6 @@ int i2c1_read_regs(uint8_t addr, uint8_t reg, uint8_t *buf, int len)
 
     uint64_t deadline = s_now_ns() + s_budget_ns(len + 1);
 
-    /* 1) 레지스터 주소 1바이트 쓰기 시작 */
     s_setup_xfer(addr, 1);
     s_reg[REG_IDX(I2C_FIFO)] = reg;
     s_reg[REG_IDX(I2C_C)]    = I2C_C_I2CEN | I2C_C_ST;
@@ -298,9 +284,6 @@ int i2c1_bus_recover(void)
     return freed ? I2C1_OK : I2C1_ESTUCK;
 }
 
-/* =========================================================================
- * Init / Exit (in-band 전용)
- * ========================================================================= */
 /* 커널 i2c-bcm2835 가 BSC1 을 잡고 있으면 sysfs 로 unbind.
  * 반환: 0 = 원래 미바인딩, 1 = unbind 수행, -1 = 실패 */
 static int s_kernel_driver_unbind(void)

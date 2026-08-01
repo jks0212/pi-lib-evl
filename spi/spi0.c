@@ -24,26 +24,16 @@
 
 #include "spi0.h"
 
-/* =========================================================================
- * File-scope State
- * ========================================================================= */
 static bool              s_initialized  = false;
 static int               s_dma_ch_tx;
 static int               s_dma_ch_rx;
 static volatile uint32_t *s_spi_reg    = NULL;
 static uint32_t          s_dma_xfer_n  = 0;   /* byte count of in-flight DMA */
 
-/* =========================================================================
- * SPI Buffer Accessors (within the SPI region of the shared DMA buffer)
- * ========================================================================= */
 static DMA_CB  *s_tx_cb(void)   { return (DMA_CB  *)((char *)pibase_get_spi_buf() + SPI_TX_CB_OFS);   }
 static DMA_CB  *s_rx_cb(void)   { return (DMA_CB  *)((char *)pibase_get_spi_buf() + SPI_RX_CB_OFS);   }
 static uint8_t *s_tx_data(void) { return (uint8_t *)((char *)pibase_get_spi_buf() + SPI_TX_DATA_OFS); }
 static uint8_t *s_rx_data(void) { return (uint8_t *)((char *)pibase_get_spi_buf() + SPI_RX_DATA_OFS); }
-
-/* =========================================================================
- * SPI0 Hardware Init / Reset
- * ========================================================================= */
 
 /* Configure GPIO 7-11 to ALT0 (SPI0: CE1, CE0, MISO, MOSI, CLK) */
 static void s_spi0_gpio_init(void)
@@ -67,9 +57,6 @@ static void s_spi_hw_reset(void)
     s_spi_reg[SPI_DLEN]   = 0;
 }
 
-/* =========================================================================
- * Public API
- * ========================================================================= */
 int init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx)
 {
     if (s_initialized) return 0;
@@ -118,9 +105,6 @@ void exit_spi_module(void)
     s_initialized = false;
 }
 
-/* =========================================================================
- * spi_poll_xfer — CPU-polling SPI transfer
- * ========================================================================= */
 int spi_poll_xfer(const uint8_t *tx, uint8_t *rx, size_t len)
 {
     if (!s_initialized || !tx || len == 0) return -1;
@@ -168,7 +152,6 @@ int spi_dma_xfer(const uint8_t *tx, uint8_t *rx, uint32_t n)
     if (!s_initialized)             return -1;
     if (!tx || !rx || n == 0 || n > SPI_MAX_XFER) return -1;
 
-    /* 1. Build TX payload: 4-byte DMA header followed by data */
     uint8_t *td  = s_tx_data();
     uint32_t hdr = SPI_DMA_HDR(n, SPI_CS_CS0 | SPI_CS_TA);
     td[0] = (uint8_t)(hdr);
@@ -177,12 +160,10 @@ int spi_dma_xfer(const uint8_t *tx, uint8_t *rx, uint32_t n)
     td[3] = (uint8_t)(hdr >> 24);
     memcpy(td + 4, tx, n);
 
-    /* 2. Prepare SPI: clear FIFOs, set DMAEN + ADCS */
     s_spi_reg[SPI_CS_REG] = SPI_CS_CS0 | SPI_CS_CLEAR_TX | SPI_CS_CLEAR_RX;
     s_spi_reg[SPI_DLEN]   = n;
     s_spi_reg[SPI_CS_REG] = SPI_CS_CS0 | SPI_CS_DMAEN | SPI_CS_ADCS;
 
-    /* 3. TX DMA CB: memory → SPI FIFO */
     DMA_CB *tcb = s_tx_cb();
     memset(tcb, 0, sizeof(*tcb));
     tcb->ti       = SPI_TI_SRC_INC | SPI_TI_DEST_DREQ | SPI_TI_WAIT_RESP
@@ -193,7 +174,6 @@ int spi_dma_xfer(const uint8_t *tx, uint8_t *rx, uint32_t n)
     tcb->stride   = 0;
     tcb->next_cb  = 0;
 
-    /* 4. RX DMA CB: SPI FIFO → memory */
     DMA_CB *rcb = s_rx_cb();
     memset(rcb, 0, sizeof(*rcb));
     rcb->ti       = SPI_TI_DEST_INC | SPI_TI_SRC_DREQ | SPI_TI_WAIT_RESP
@@ -204,18 +184,16 @@ int spi_dma_xfer(const uint8_t *tx, uint8_t *rx, uint32_t n)
     rcb->stride   = 0;
     rcb->next_cb  = 0;
 
-    /* 5. Start RX first (must be ready before first byte arrives), then TX */
+    /* RX 를 TX 보다 먼저 — 첫 바이트가 도착하기 전에 준비돼 있어야 한다. */
     pibase_dma_reset_ch(s_dma_ch_rx);
     pibase_dma_reset_ch(s_dma_ch_tx);
     pibase_dma_start_ch(s_dma_ch_rx, pibase_convert_to_bus_addr(rcb));
     pibase_dma_start_ch(s_dma_ch_tx, pibase_convert_to_bus_addr(tcb));
 
-    /* 6. Wait for both channels (10 ms timeout each) */
     int ret = 0;
     if (pibase_dma_wait_ch(s_dma_ch_tx, 10000) < 0) ret = -1;
     if (pibase_dma_wait_ch(s_dma_ch_rx, 10000) < 0) ret = -1;
 
-    /* 7. Deassert SPI CS */
     while (!(s_spi_reg[SPI_CS_REG] & SPI_CS_DONE)) {}
     s_spi_reg[SPI_CS_REG] = SPI_CS_CS0;
 
@@ -225,9 +203,6 @@ int spi_dma_xfer(const uint8_t *tx, uint8_t *rx, uint32_t n)
     return ret;
 }
 
-/* =========================================================================
- * spi_dma_start — kick off a DMA SPI transfer without waiting (OOB-safe)
- * ========================================================================= */
 int spi_dma_start(const uint8_t *tx, uint32_t n)
 {
     return spi_dma_start_ex(tx, n, true);
@@ -238,7 +213,6 @@ int spi_dma_start_ex(const uint8_t *tx, uint32_t n, bool reset_channels)
     if (!s_initialized)             return -1;
     if (!tx || n == 0 || n > SPI_MAX_XFER) return -1;
 
-    /* Build TX payload: 4-byte DMA header + data */
     uint8_t *td  = s_tx_data();
     uint32_t hdr = SPI_DMA_HDR(n, SPI_CS_CS0 | SPI_CS_TA);
     td[0] = (uint8_t)(hdr);
@@ -247,12 +221,10 @@ int spi_dma_start_ex(const uint8_t *tx, uint32_t n, bool reset_channels)
     td[3] = (uint8_t)(hdr >> 24);
     memcpy(td + 4, tx, n);
 
-    /* Prepare SPI hardware */
     s_spi_reg[SPI_CS_REG] = SPI_CS_CS0 | SPI_CS_CLEAR_TX | SPI_CS_CLEAR_RX;
     s_spi_reg[SPI_DLEN]   = n;
     s_spi_reg[SPI_CS_REG] = SPI_CS_CS0 | SPI_CS_DMAEN | SPI_CS_ADCS;
 
-    /* TX CB */
     DMA_CB *tcb = s_tx_cb();
     memset(tcb, 0, sizeof(*tcb));
     tcb->ti       = SPI_TI_SRC_INC | SPI_TI_DEST_DREQ | SPI_TI_WAIT_RESP
@@ -263,7 +235,6 @@ int spi_dma_start_ex(const uint8_t *tx, uint32_t n, bool reset_channels)
     tcb->stride   = 0;
     tcb->next_cb  = 0;
 
-    /* RX CB */
     DMA_CB *rcb = s_rx_cb();
     memset(rcb, 0, sizeof(*rcb));
     rcb->ti       = SPI_TI_DEST_INC | SPI_TI_SRC_DREQ | SPI_TI_WAIT_RESP
@@ -286,26 +257,17 @@ int spi_dma_start_ex(const uint8_t *tx, uint32_t n, bool reset_channels)
     return 0;
 }
 
-/* =========================================================================
- * spi_dma_collect — poll DMA completion and copy RX data (OOB-safe)
- *
- * Returns  0  on success (data copied into rx).
- * Returns -1  on DMA error.
- * Returns -2  if transfer is still in progress (call again later).
- * ========================================================================= */
+/* 0(완료, rx 에 복사됨) / -1(DMA 에러) / -2(진행 중 — 나중에 재호출). */
 int spi_dma_collect(uint8_t *rx, uint32_t n)
 {
     if (!s_initialized || !rx || s_dma_xfer_n == 0) return -1;
 
-    /* Check TX channel — still active means DMA is running */
     if (pibase_dma_active_ch(s_dma_ch_tx)) return -2;
     if (pibase_dma_active_ch(s_dma_ch_rx)) return -2;
 
-    /* Check for DMA errors */
     if (pibase_dma_error_ch(s_dma_ch_tx) || pibase_dma_error_ch(s_dma_ch_rx))
         return -1;
 
-    /* Wait for SPI hardware to deassert (should be immediate) */
     while (!(s_spi_reg[SPI_CS_REG] & SPI_CS_DONE)) {}
     s_spi_reg[SPI_CS_REG] = SPI_CS_CS0;
 

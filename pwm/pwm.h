@@ -27,16 +27,10 @@
 
 #include "pibase.h"
 
-/* =========================================================================
- * Clock Register Offsets (byte offset from PHYS_CLOCK_BASE)
- * ========================================================================= */
 #define CM_PWMCTL   0xA0
 #define CM_PWMDIV   0xA4
 #define CM_PASSWORD (0x5A << 24)
 
-/* =========================================================================
- * PWM Register Offsets (byte offset from PHYS_PWM_BASE)
- * ========================================================================= */
 #define PWM_CTL     0x00
 #define PWM_STA     0x04
 #define PWM_DMAC    0x08
@@ -68,9 +62,6 @@
 #define DELAY_TI    (DMA_NO_WIDE_BURSTS | DMA_WAIT_RESP)
 #define PWM_TI      ((1u << 6) | ((uint32_t)DMA_PWM_DREQ << 16) | DELAY_TI)
 
-/* =========================================================================
- * PWM Waveform Limits
- * ========================================================================= */
 #define MIN_GPIO_NUM    1
 #define MAX_GPIO_NUM    32
 #define MIN_FREQ        1
@@ -81,9 +72,6 @@
 #define WAVE_NUM    MAX_GPIO_NUM
 #define CB_MAX      6000        // max DMA control blocks; enforced in set_frequency()
 
-/* =========================================================================
- * Types
- * ========================================================================= */
 typedef enum {
     BUF_0,
     BUF_1,
@@ -112,32 +100,25 @@ typedef struct {
     int spot;
 } WaveformEvent;
 
-/* =========================================================================
- * PWM Module Public API
- * =========================================================================
- * Call init_pilib() before init_pwm_module().
- * Call exit_pwm_module() before exit_pilib().
- * ========================================================================= */
-
-/* Initialise PWM hardware and DMA channel 5.  Returns 0 or -1. */
+/* init_pilib() 이후 호출하고, exit_pilib() 이전에 exit_pwm_module() 을 부른다.
+ * DMA 채널 5 를 점유한다. */
 int  init_pwm_module(void);
 
-/* Stop PWM, release clock/PWM register maps, free wave resources. */
+/* millis 동안 all-low 파형을 유지한 뒤 정리한다(teardown 시 잘린 펄스 방지). */
 void exit_pwm_module(int millis);
 
-/* Configure a GPIO pin for PWM output. */
 int set_pwm_gpio(int gpio);
 
-/* Set carrier frequency (Hz).  Must be a divisor of 1,000,000. */
+/* 캐리어 주파수(Hz). 1,000,000 의 약수여야 한다. */
 int set_pwm_frequency(int gpio, int frequency);
 
-/* Set duty-cycle range (denominator).  Value is numerator in apply_pwm(). */
+/* 듀티 분모. 분자는 set_pwm_value() 가 정한다. */
 int set_pwm_range(int gpio, int range);
 
-/* Set current duty-cycle value (0 ≤ value ≤ range). */
+/* 0 ≤ value ≤ range */
 int set_pwm_value(int gpio, int value);
 
-/* Build and start the DMA waveform with all pending changes. */
+/* 대기 중인 변경을 모아 DMA 파형을 빌드하고 시작한다. */
 int apply_pwm(void);
 
 #endif /* PWM_H */
