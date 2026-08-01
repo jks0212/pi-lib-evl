@@ -57,11 +57,15 @@
  *   잡은 채 멈춤). i2c1_bus_recover()(SCL 9펄스 + STOP, GPIO 비트뱅,
  *   OOB-safe)로 해제 시도 후 재시도하는 것은 호출자 몫.
  *
- * ★ 클럭: SCL = core(VPU) 클럭 / CDIV. Pi4 VPU=500MHz.
- *   ⚠ core_freq 는 governor 에 따라 250↔500MHz 스케일될 수 있어 SCL 이
- *   절반으로 떨어질 수 있다(느려질 뿐 규격 위반은 아님). 정확한 SCL 이
- *   필요하면 config.txt 에 core_freq=500 고정. SW 데드라인은 2× 마진으로
- *   다운클럭을 이미 감안한다.
+ * ★ 클럭: SCL = core(VPU) 클럭 / CDIV. CDIV 는 init 이 감지한 core 클럭에서
+ *   역산하므로, 보드 모델이 달라도 결과 SCL 은 요청한 scl_hz 로 수렴한다
+ *   (남는 오차는 CDIV 가 짝수여야 하는 양자화뿐이고, 실제 SCL 을 다시 계산해
+ *   데드라인 산정에 반영한다).
+ *   ⚠ 단 core 클럭은 init 때 한 번만 읽는다. 이후 governor 가 VPU 를
+ *   스케일하면(예: 500→250MHz) CDIV 는 레지스터에 고정된 채라 SCL 이 그만큼
+ *   떨어진다 — 느려질 뿐 규격 위반은 아니며 SW 데드라인이 2× 마진으로 이미
+ *   감안한다. SCL 을 고정하려면 config.txt 에 core_freq 를 박거나 i2c1_init
+ *   의 core_hz 인자로 명시할 것.
  *
  * ★ 커널 드라이버 배타: BSC1 에 i2c-bcm2835 가 바인딩되어 있으면 init 이
  *   sysfs unbind 로 자동 회수하고(root 필요), exit 이 rebind 로 돌려놓는다.
