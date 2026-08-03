@@ -1,7 +1,5 @@
 # dma-buffer
 
-## Overview
-
 `pi-dma-buffer` is a Linux kernel module for the Raspberry Pi that allocates and uses uncached memory. It reserves a fixed-size buffer of 1 MB by default, which can be modified by changing the `BUFFER_SIZE` in the source code.
 
 ## Installation
