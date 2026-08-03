@@ -1,7 +1,7 @@
 /*
  * MIT License
  *
- * Copyright (c) 2025 ksjo
+ * Copyright (c) 2026 ksjo
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -30,10 +30,9 @@
 #include "pibase.h"
 
 /* =========================================================================
- * dshot — DMA→GPIO 방식 DShot150 (Pi4 안정, 임의 핀 최대 8채널)
+ * dshot — DMA→GPIO 방식 DShot150
  * =========================================================================
- * SMI 가 Pi4 AXI 모드에서 불안정한 것과 달리, DMA→GPIO(pwm 방식)는 Pi4 에서
- * 안정적이다(pwm 검증). PWM 블록을 1MHz 페이서로 쓰고, DMA CB 체인이
+ * PWM 블록을 1MHz 페이서로 쓰고, DMA CB 체인이
  * GPSET0/GPCLR0 에 직접 써서 DShot 파형을 만든다:
  *   이벤트 e = gpio_cb(mask → GPSET0/GPCLR0) + delay_cb(dummy → PWM FIF1,
  *              txfr_len=4×µs → PWM DREQ 로 µs 단위 지연)
@@ -88,7 +87,7 @@ void dshot_exit(void);
 /*
  * dshot_send — 새 프레임 CB 체인을 유휴 버퍼(트리플 버퍼)에 빌드하고, 구동
  * 중인 체인의 idle CB next_cb 만 갈아끼운다(무정지 스플라이스, pwm.c 방식).
- * DMA/PWM 을 멈추지 않아 syscall 0회·수 µs — OOB 루프에서 매 사이클 호출 가능.
+ * DMA/PWM 을 멈추지 않아 syscall 0회·수 µs — 실시간 루프에서 매 사이클 호출 가능.
  *   values[] : 모터별 DShot 값(0-2047), init 때의 gpios[] 순서.
  * 새 값은 진행 중 프레임이 끝나는 경계부터 반영(최대 ~2 프레임 = 1ms 지연).
  * DMA 가 [프레임 96µs][idle] 를 자율 반복하므로, 값이 안 바뀌면 재호출 불필요

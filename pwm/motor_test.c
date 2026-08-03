@@ -89,8 +89,6 @@ int main(void)
     printf("  Motor Output Test  (Analog PWM/OneShot + DShot150/300)\n");
     printf("============================================================\n\n");
 
-    /* 메뉴는 esc_protocols 의 테이블에서 만들어진다 — 프로토콜을 추가하면
-     * 여기 손대지 않아도 자동으로 나타난다. */
     printf("Signal type:\n");
     for (int i = 0; i < ESC_PROTO_COUNT; i++)
         printf("  %d. %s\n", i + 1, esc_proto_name((EscProto)i));

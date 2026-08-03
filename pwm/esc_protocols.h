@@ -30,11 +30,6 @@
  *   - Digital (dshot): 값 단위 = raw DShot throttle
  *                      (0=stop, 1-47=특수커맨드, 48-2047=throttle)
  * 단위가 다르므로 호출자 UI 는 esc_proto_is_digital() 로 분기한다.
- *
- * 제약:
- *   - root 필요 (/dev/mem, /dev/dma_buffer 접근).
- *   - EscProtoCtx 는 동시에 하나만 — pilib/pwm 전역 상태를 공유한다.
- *   - esc_proto_init/deinit 이 init_pilib/init_pwm_module 을 내부에서 부른다.
  */
 
 #ifndef ESC_PROTOCOLS_H

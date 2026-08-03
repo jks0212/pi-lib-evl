@@ -1,7 +1,7 @@
 /*
  * MIT License
  *
- * Copyright (c) 2025 ksjo
+ * Copyright (c) 2026 ksjo
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -86,7 +86,6 @@
 /* init_pilib() 이후 호출하고, exit_pilib() 이전에 exit_spi_module() 을 부른다.
  *
  * clk_div: SPI freq = core_clk / clk_div (200 MHz 코어에서 200 → 1 MHz).
- * ⚠ DMA 채널 5 는 pwm 전용 — 여기에 5 를 넘기지 말 것.
  * 반환 0 / -1. */
 int  init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx);
 

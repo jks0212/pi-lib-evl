@@ -49,7 +49,7 @@
 /* =========================================================================
  * PWM DMA Configuration
  * =========================================================================
- * Channel 5 is used for PWM pacing.  Do NOT assign this channel to spi.
+ * Channel 5 is used for PWM pacing.
  * ========================================================================= */
 #define DMA_CHAN        5
 #define DMA_PWM_DREQ    5
@@ -100,8 +100,6 @@ typedef struct {
     int spot;
 } WaveformEvent;
 
-/* init_pilib() 이후 호출하고, exit_pilib() 이전에 exit_pwm_module() 을 부른다.
- * DMA 채널 5 를 점유한다. */
 int  init_pwm_module(void);
 
 /* millis 동안 all-low 파형을 유지한 뒤 정리한다(teardown 시 잘린 펄스 방지). */

@@ -1,7 +1,7 @@
 /*
  * MIT License
  *
- * Copyright (c) 2025 ksjo
+ * Copyright (c) 2026 ksjo
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -25,10 +25,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-#include "pwm.h"        /* PWM_TI, DELAY_TI, PWM_CTL/RNG1/DMAC/FIF1, CM_PWM*,
-                            * PWM_ENAB, PWM_CTL_USEF1, PWM_DMAC_ENAB/THRSHLD,
-                            * DMA_CHAN(5), PHYS_PWM_BASE, PHYS_CLOCK_BASE,
-                            * BUS_GPIO_BASE, GPSET0, GPCLR0, BUS_PWM_BASE, PWM_FIF1 */
+#include "pwm.h"
 #include "dshot.h"
 
 #define DSHOT_BITS        16
@@ -71,9 +68,7 @@ typedef struct {
 
 static const DshotSpec SPECS[DSHOT_SPEED_COUNT] = {
     [DSHOT_SPEED_150] = { 6, 2, 4, 167, "DShot150" },  /* ★검증·권장 */
-    [DSHOT_SPEED_300] = { 3, 1, 2, 333, "DShot300" },  /* ⚠실험 전용: 간헐 지터
-                                                              * (1µs 해상도 한계), 정밀
-                                                              * 제어 부적합. 헤더 참조 */
+    [DSHOT_SPEED_300] = { 3, 1, 2, 333, "DShot300" },  /* ⚠실험 전용: 간헐 지터 */
 };
 
 static DshotSpec s_spec;                /* 선택된 속도 사양 */
@@ -194,13 +189,6 @@ static void s_build(DshotDmaBuf *b, const uint16_t *values)
         DMA_CB *delay_cb = &b->cb[e * 2 + 1];
         int slot = e % 3;   /* 0=SET, 1=CLR0, 2=CLR1 */
 
-        /* gpio 쓰기도 PWM DREQ 페이싱(PWM_TI). delay_cb 가 FIFO 를 채워 거의
-         * full 이 된 뒤, PWM 이 클럭으로 1워드 소비해 여유가 생기는 순간 이 엣지
-         * 가 실행된다 → 엣지가 PWM 하드웨어 클럭(1MHz) 그리드에 락되어 지터
-         * 10ns 급(pwm 과 동일 특성). no-DREQ(DELAY_TI)로 하면 엣지가 버스 도착
-         * 시각에 실행돼 200ns 급 지터가 노출됨(실측 확인). 데드락(첫 gpio 가
-         * DREQ 를 못 받아 교착)은 s_pwm_kick 의 CLRF 가 FIFO 를 비워 DREQ 를
-         * 활성화함으로써 방지한다 — 그게 데드락의 실제 원인(GAPO 고착)이었다. */
         gpio_cb->ti       = PWM_TI;
         gpio_cb->srce_ad  = pibase_convert_to_bus_addr(&b->gpio_val[e]);
         gpio_cb->dest_ad  = (slot == 0) ? BUS_GPSET0 : BUS_GPCLR0;
@@ -239,8 +227,6 @@ static void s_build(DshotDmaBuf *b, const uint16_t *values)
     __sync_synchronize();
 }
 
-/* idle 갭 하한 — ESC 프레임 경계 리셋 마진(경험적 안전선). 이 미만으로
- * 좁히려면 해당 ESC 에서 프레임 동기 유지를 스코프로 실측 후 낮출 것. */
 #define DSHOT_MIN_IDLE_US 20
 
 int dshot_init(const int *gpios, int count, DshotSpeed speed, int frame_hz)
@@ -325,7 +311,6 @@ int dshot_send(const uint16_t *values)
 {
     if (!s_initialized || !values) return -1;
 
-    /* --- 최초 시동 (dshot_init 워밍업, in-band 1회) --- */
     if (!s_running) {
         s_build(&s_bufs[0], values);
         s_tail = 0;

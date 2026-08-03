@@ -41,11 +41,6 @@ static int      s_clkt      = CLKT_DEFAULT;
 static bool     s_unbound   = false;   /* init 이 커널 드라이버를 unbind 했나 */
 static uint32_t s_last_s    = 0;       /* 최근 실패 시점의 S 스냅샷 (진단) */
 
-/* =========================================================================
- * OOB-safe 시간원 — clock_gettime(CLOCK_MONOTONIC) 은 aarch64 vDSO 에서
- * 카운터 레지스터를 읽는 순수 유저스페이스 경로(syscall 없음).
- * pibase_busy_wait_ns 가 같은 근거로 OOB 에서 검증되어 있다.
- * ========================================================================= */
 static inline uint64_t s_now_ns(void)
 {
     struct timespec t;

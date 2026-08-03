@@ -269,10 +269,6 @@ int esc_proto_arm(EscProtoCtx *ctx)
     if (!ctx) return -1;
 
     if (ctx->proto->digital) {
-        /* DShot 무장 = MOTOR_STOP(0) 스트림. current_us 는 min(idle throttle)
-         * 로 표시해 두되(다음 esc_proto_apply() 의 기준점), 실제로 내보내는
-         * 무장 신호는 0 이다 — 48 을 보내면 ESC 가 실제로 회전을 시작한다.
-         * DMA 가 프레임을 자율 반복하므로 한 번만 보내면 계속 흐른다. */
         uint16_t zero[MAX_MOTORS] = { 0 };
         for (int i = 0; i < ctx->count; i++)
             ctx->current_us[i] = ctx->proto->min_us;
@@ -288,8 +284,6 @@ int esc_proto_stop(EscProtoCtx *ctx)
     if (!ctx) return -1;
 
     if (ctx->proto->digital) {
-        /* DShot 정지 = MOTOR_STOP(value 0) 프레임. current_us(throttle
-         * 48-2047) 는 건드리지 않는다 — 값 도메인이 다르므로. */
         uint16_t zero[MAX_MOTORS] = { 0 };
         return dshot_send(zero);
     }
