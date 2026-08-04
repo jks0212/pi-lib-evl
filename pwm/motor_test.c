@@ -30,7 +30,7 @@
  *     Values are pulse widths in microseconds.
  *   - Digital (dshot):  DShot150 (검증·권장), DShot300 (⚠실험 전용 — 간헐 지터,
  *     정밀제어 부적합. 근거는 dshot.h 참조). Values are raw DShot throttle
- *     (0=stop, 1-47=특수커맨드, 48-2047=throttle). Pins must be bank0 GPIO 1-27.
+ *     (0=stop, 1-47=특수커맨드, 48-2047=throttle). Pins must be bank0 GPIO 1-31.
  *
  * Useful for verifying ESC response and confirming throttle ranges after
  * calibration, for either backend through one unified interface.
@@ -110,7 +110,7 @@ int main(void)
         return 1;
     }
 
-    printf("Enter GPIO pin(s), space-separated (1-31; DShot: bank0 1-27 only): ");
+    printf("Enter GPIO pin(s), space-separated (1-31): ");
     fflush(stdout);
     for (int i = 0; i < s_motor_count; i++) {
         if (scanf("%d", &s_gpios[i]) != 1 || s_gpios[i] < 1 || s_gpios[i] > 31) {

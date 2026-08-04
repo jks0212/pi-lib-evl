@@ -257,11 +257,13 @@ int dshot_init(const int *gpios, int count, DshotSpeed speed, int frame_hz)
                 frame_hz);
         return -1;
     }
-    /* 상한 27 은 40핀 헤더에 노출된 GPIO 의 끝이다. GPSET0/GPCLR0 자체는
-     * bank0(0~31)을 덮지만, 28~31 은 헤더로 빠져 있지 않아 ESC 를 물릴 수 없다. */
+    /* 파형은 GPSET0/GPCLR0 로만 나가므로 bank0(GPIO 0~31)까지다. pwm 과 동일한
+     * 제약이며, 32 이상은 1u<<32 가 0 이 되어 마스크를 만들 수 없다.
+     * 40핀 헤더에는 27 까지만 노출되지만 그건 보드 사양이지 이 드라이버의
+     * 제약이 아니다 — Compute Module 등에서는 28~31 도 쓸 수 있다. */
     for (int i = 0; i < count; i++) {
-        if (gpios[i] < 1 || gpios[i] > 27) {
-            fprintf(stderr, "dshot_init: GPIO %d out of range (1-27: 40-pin header)\n",
+        if (gpios[i] < 1 || gpios[i] > 31) {
+            fprintf(stderr, "dshot_init: GPIO %d out of bank0 range (1-31)\n",
                     gpios[i]);
             return -1;
         }

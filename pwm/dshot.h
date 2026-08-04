@@ -49,7 +49,7 @@
  *   2배 여유). 정밀 제어가 필요하면 DShot150 을 사용할 것.
  *
  * ⚠ PWM 블록 + DMA CH5 를 pwm 과 공유 → pwm/esc_protocols(아날로그)와
- *   동시 사용 불가. GPSET0/GPCLR0(bank0)만 → 핀 1-27.
+ *   동시 사용 불가. GPSET0/GPCLR0(bank0)만 → 핀 1-31.
  * ========================================================================= */
 
 #define DSHOT_MAX_MOTORS   8
@@ -67,7 +67,7 @@ typedef enum {
 
 /*
  * dshot_init — PWM 1MHz 페이서·DMA·GPIO 구성.
- *   gpios[]  : 모터 GPIO(1-27, bank0), count 1-8
+ *   gpios[]  : 모터 GPIO(1-31, bank0), count 1-8
  *   speed    : DSHOT_SPEED_150 / _300
  *   frame_hz : 프레임 반복(재전송) 주파수. 주기(1e6/frame_hz)에서 프레임
  *              길이(150=96µs/300=48µs)를 뺀 나머지가 idle 갭이 된다.
