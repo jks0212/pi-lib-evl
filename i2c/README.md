@@ -11,11 +11,12 @@
 
 ## Installation
 
-1. 독립 실행 예제가 없다. 소비 측이 `i2c1.c` 를 `pibase.c` 와 함께 자체
- 빌드에 포함시킨다:
- ```bash
- gcc -O2 -Wall -I.. -c i2c1.c
- ```
+독립 실행 예제가 없다. 소비 측이 `i2c1.c` 를 `pibase.c` 와 함께 자체 빌드에
+포함시킨다. [`dma-buffer`](../dma-buffer/) 커널 모듈은 필요 없다.
+
+```bash
+gcc -O2 -Wall -I.. -c i2c1.c
+```
 
 ## How to use
 

@@ -28,6 +28,7 @@ Analog(Standard PWM 50/100/200/400Hz, OneShot125/42)와 Digital(DShot150/300)
 1. 초기화 — 프로토콜과 모터 GPIO 를 지정한다. 반환 시점에 모든 출력이
  `min_us` 로 무장돼 있다:
  ```c
+ #include <stdio.h>
  #include "esc_protocols.h"
 
  int gpios[] = { 12, 13, 18, 19 };
