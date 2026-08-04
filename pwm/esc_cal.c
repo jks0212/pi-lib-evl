@@ -160,7 +160,7 @@ int main(void)
     printf("  MIN pulse: %d µs  (value %d / %d)\n", sig->min_us, val_min, PWM_RANGE);
     printf("------------------------------------------------------------\n\n");
 
-    if (init_pilib() < 0) {
+    if (init_pilib(PIBASE_INIT_DMABUF) < 0) {
         fprintf(stderr, "init_pilib failed\n");
         return 1;
     }

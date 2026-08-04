@@ -51,6 +51,9 @@
  *   GPIO20 = SPI1_MOSI  → ALT4
  *   GPIO21 = SPI1_SCLK  → ALT4
  *
+ * DMA 버퍼를 쓰지 않으므로 init_pilib(PIBASE_INIT_NONE) 으로 충분하다 —
+ * dma-buffer 커널 모듈 없이도 동작한다.
+ *
  * 사용 흐름
  *   spi1_init(aux_clk_hz);                       // 1회, AUXENB+ALT4(19~21)
  *   int slot = spi1_add_device(&(Spi1DevCfg){

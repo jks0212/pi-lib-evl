@@ -347,7 +347,7 @@ int i2c1_init(int scl_hz, int core_hz)
         return I2C1_EPARAM;
     }
     if (!pibase_get_gpio_reg()) {
-        fprintf(stderr, "i2c1_init: init_pilib() first\n");
+        fprintf(stderr, "i2c1_init: init_pilib(PIBASE_INIT_NONE) first\n");
         return I2C1_EPARAM;
     }
 

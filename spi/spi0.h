@@ -83,7 +83,9 @@
 
 #define SPI_MAX_XFER     256    // max bytes per DMA SPI transfer
 
-/* init_pilib() 이후 호출하고, exit_pilib() 이전에 exit_spi_module() 을 부른다.
+/* init_pilib(PIBASE_INIT_DMABUF) 이후 호출하고, exit_pilib() 이전에
+ * exit_spi_module() 을 부른다. DMA CB/페이로드를 DMA 버퍼에 배치하므로
+ * DMABUF 없이 초기화되면 실패한다.
  *
  * clk_div: SPI freq = core_clk / clk_div (200 MHz 코어에서 200 → 1 MHz).
  * 반환 0 / -1. */

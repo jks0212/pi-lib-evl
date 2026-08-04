@@ -61,6 +61,12 @@ int init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx)
 {
     if (s_initialized) return 0;
 
+    if (!pibase_has_dmabuf()) {
+        fprintf(stderr, "spi0: init_pilib(PIBASE_INIT_DMABUF) 가 필요합니다 "
+                        "(DMA CB/페이로드 버퍼 미매핑)\n");
+        return -1;
+    }
+
     s_dma_ch_tx = dma_ch_tx;
     s_dma_ch_rx = dma_ch_rx;
 

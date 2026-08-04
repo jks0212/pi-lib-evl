@@ -149,12 +149,26 @@ typedef struct {
 extern uint32_t pibase_phys_base_reg;
 extern int      pibase_clock_khz;
 
+/* init_pilib() flags — 필요한 자원만 켠다.
+ *   PIBASE_INIT_NONE   : GPIO/DMA 레지스터 맵만. /dev/dma_buffer 를 열지 않아
+ *                        dma-buffer 커널 모듈 없이도 동작한다(i2c1, spi1 용).
+ *   PIBASE_INIT_DMABUF : 위에 더해 /dev/dma_buffer 를 매핑한다. DMA 로 파형·
+ *                        페이로드를 실어 보내는 pwm/dshot, spi0 에 필요하다.
+ * 이미 초기화된 뒤에 DMABUF 를 요청하면 그때 추가로 매핑한다(업그레이드). */
+#define PIBASE_INIT_NONE    0u
+#define PIBASE_INIT_DMABUF  (1u << 0)
+
 /* init_pwm_module()/init_spi_module() 보다 먼저 호출해야 한다. 0 / -1. */
-int  init_pilib(void);
+int  init_pilib(uint32_t flags);
+
+/* DMA 버퍼가 매핑돼 있는지 — DMABUF 없이 초기화됐으면 false. */
+bool pibase_has_dmabuf(void);
 
 /* 모든 모듈을 종료한 뒤 호출한다. */
 void exit_pilib(void);
 
+/* 아래 셋은 PIBASE_INIT_DMABUF 로 초기화된 경우에만 유효하다.
+ * 그렇지 않으면 각각 0 / NULL 을 돌려준다. */
 uint32_t pibase_convert_to_bus_addr(void *ptr);
 void *pibase_get_spi_buf(void);
 void *pibase_get_pwm_buf(void);

@@ -151,14 +151,17 @@ static void s_unmap_registers(void)
     if (s_gpio_reg) { munmap((void *)s_gpio_reg, PAGE_SIZE); s_gpio_reg = NULL; }
 }
 
+bool pibase_has_dmabuf(void) { return s_dma_buf != NULL; }
+
 uint32_t pibase_convert_to_bus_addr(void *ptr)
 {
+    if (!s_dma_buf) return 0;
     uintptr_t offset = (uintptr_t)ptr - (uintptr_t)s_dma_buf;
     return (uint32_t)((s_phys_addr + offset) | 0xC0000000u);
 }
 
-void *pibase_get_spi_buf(void)  { return (char *)s_dma_buf + SPI_BUF_OFFSET; }
-void *pibase_get_pwm_buf(void)  { return (char *)s_dma_buf + PWM_BUF_OFFSET; }
+void *pibase_get_spi_buf(void)  { return s_dma_buf ? (char *)s_dma_buf + SPI_BUF_OFFSET : NULL; }
+void *pibase_get_pwm_buf(void)  { return s_dma_buf ? (char *)s_dma_buf + PWM_BUF_OFFSET : NULL; }
 
 volatile uint32_t *pibase_get_dma_reg(void)  { return s_dma_reg;  }
 volatile uint32_t *pibase_get_gpio_reg(void) { return s_gpio_reg; }
@@ -256,16 +259,19 @@ void pibase_gpio_clear_mask(uint32_t mask)
     s_gpio_reg[REG_IDX(GPCLR0)] = mask;
 }
 
-int init_pilib(void)
+int init_pilib(uint32_t flags)
 {
-    if (s_initialized) return 0;
+    if (!s_initialized) {
+        s_set_base_addresses();
+        if (s_map_registers() < 0) return -1;
+        s_initialized = true;
+    }
 
-    s_set_base_addresses();
-
-    if (s_map_registers() < 0)  return -1;
-    if (s_init_dmabuf()   < 0) { s_unmap_registers(); return -1; }
-
-    s_initialized = true;
+    /* 레지스터만으로 먼저 초기화된 뒤에 DMA 버퍼가 필요해질 수 있다
+     * (예: i2c1 을 띄운 프로세스가 나중에 pwm 을 추가). 그때 추가 매핑한다. */
+    if ((flags & PIBASE_INIT_DMABUF) && !s_dma_buf) {
+        if (s_init_dmabuf() < 0) return -1;
+    }
     return 0;
 }
 

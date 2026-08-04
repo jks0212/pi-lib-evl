@@ -79,7 +79,9 @@
  *     회피되는 경우가 있다(실측: 400k 실패 → 10k 성공 사례)
  *   - 어느 경우든 본 드라이버는 유한 시간 내 에러 반환을 보장한다
  *
- * ★ 전제: init_pilib() 이후 호출(GPIO 레지스터 맵 공유). GPIO2/3 은 Pi
+ * ★ 전제: init_pilib() 이후 호출(GPIO 레지스터 맵 공유). DMA 버퍼는 쓰지
+ *   않으므로 PIBASE_INIT_NONE 으로 충분하다 — dma-buffer 커널 모듈 불필요.
+ *   GPIO2/3 은 Pi
  *   보드에 1.8kΩ 하드웨어 풀업이 실장되어 있어 외부 풀업이 보통 불필요.
  * ========================================================================= */
 
@@ -123,7 +125,7 @@ enum {
 };
 
 /*
- * i2c1_init — BSC1 구성. [in-band 전용, init_pilib() 이후]
+ * i2c1_init — BSC1 구성. [in-band 전용, init_pilib(PIBASE_INIT_NONE) 이후]
  *   scl_hz  : 목표 SCL (10k~1M. 표준 100000 / 400000)
  *   core_hz : BSC 소스(VPU) 클럭. 0 이면 자동:
  *             /sys/kernel/debug/clk/vpu/clk_rate (root) → 실패 시 모델별

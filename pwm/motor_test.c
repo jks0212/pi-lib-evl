@@ -120,7 +120,7 @@ int main(void)
     }
     flush_line();  /* consume trailing newline before fgets loop */
 
-    if (init_pilib() < 0) {
+    if (init_pilib(PIBASE_INIT_DMABUF) < 0) {
         fprintf(stderr, "init_pilib failed\n");
         return 1;
     }

@@ -100,6 +100,8 @@ typedef struct {
     int spot;
 } WaveformEvent;
 
+/* init_pilib(PIBASE_INIT_DMABUF) 이후 호출한다 — DMA 파형 버퍼가 필요해
+ * DMABUF 없이 초기화되면 실패한다. */
 int  init_pwm_module(void);
 
 /* millis 동안 all-low 파형을 유지한 뒤 정리한다(teardown 시 잘린 펄스 방지). */

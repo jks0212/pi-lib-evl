@@ -118,7 +118,7 @@ EscProtoCtx *esc_proto_init(EscProto proto, const int *gpios, int count)
         ctx->current_us[i] = ctx->proto->min_us;
     }
 
-    if (init_pilib() < 0) {
+    if (init_pilib(PIBASE_INIT_DMABUF) < 0) {
         fprintf(stderr, "esc_proto_init: init_pilib failed\n");
         free(ctx);
         return NULL;

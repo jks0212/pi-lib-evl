@@ -633,6 +633,12 @@ int init_pwm_module(void)
 {
     if (s_initialized) return 0;
 
+    if (!pibase_has_dmabuf()) {
+        fprintf(stderr, "pwm: init_pilib(PIBASE_INIT_DMABUF) 가 필요합니다 "
+                        "(DMA 파형 버퍼 미매핑)\n");
+        return -1;
+    }
+
 #define MAP_OR_FAIL(ptr, addr) \
     do { \
         (ptr) = pibase_map_segment((uint32_t)(addr), PAGE_SIZE); \
