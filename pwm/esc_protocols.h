@@ -50,7 +50,7 @@ typedef enum {
     /* 디지털 DShot — 값 단위가 µs 가 아니라 DShot throttle 이라 min_us/max_us
      * 필드를 48(최소)/2047(최대)로 재해석한다(필드명은 호환 위해 _us 유지).
      * value 0 = MOTOR_STOP 이 진짜 정지이고, min(48) 은 아날로그 min_us(무장
-     * idle)에 대응한다. 핀 제약: bank0 GPIO 1-27. */
+     * idle)에 대응한다. 핀 제약: 40핀 헤더 노출 범위인 GPIO 1-27. */
     ESC_PROTO_DSHOT150   = 6,  /* 검증·권장 */
     ESC_PROTO_DSHOT300   = 7,  /* ⚠ 실험 전용 — 간헐 지터, dshot.h 참조 */
     ESC_PROTO_COUNT

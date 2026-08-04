@@ -2,21 +2,13 @@
 
 `i2c1` 은 BSC1 레지스터를 직접 mmap 해 제어하는 베어메탈 I2C 마스터다
 (GPIO2=SDA1, GPIO3=SCL1, ALT0). 커널 `i2c-dev`(ioctl) 경로를 쓰지 않고
-폴링으로 동작하며, 저속(~1kHz 폴링) 센서를 대상으로 한다.
+폴링으로 동작하며, SCL 은 Standard(100kHz)부터 Fast mode Plus(1MHz)까지
+지원한다.
 
 전송 경로가 syscall 을 전혀 쓰지 않도록 설계돼 있어 실시간(OOB) 루프에서
 직접 호출할 수 있다. `write`/`read`/`read_regs`/`bus_recover` 는 레지스터
 폴링과 `clock_gettime(CLOCK_MONOTONIC)`(aarch64 vDSO 순수 메모리 읽기)만
 사용하고, `init`/`exit`/`dump` 만 in-band 전용이다.
-
-## Installation
-
-독립 실행 예제가 없다. 소비 측이 `i2c1.c` 를 `pibase.c` 와 함께 자체 빌드에
-포함시킨다. [`dma-buffer`](../dma-buffer/) 커널 모듈은 필요 없다.
-
-```bash
-gcc -O2 -Wall -I.. -c i2c1.c
-```
 
 ## How to use
 

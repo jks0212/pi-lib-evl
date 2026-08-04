@@ -63,7 +63,9 @@
 #define PWM_TI      ((1u << 6) | ((uint32_t)DMA_PWM_DREQ << 16) | DELAY_TI)
 
 #define MIN_GPIO_NUM    1
-#define MAX_GPIO_NUM    32
+/* 파형은 GPSET0/GPCLR0 로만 나간다 — bank0(GPIO 0~31) 밖은 표현할 마스크가
+ * 없다. 32 를 허용하면 1u<<32 가 되어 마스크가 0 이 되고 조용히 무출력. */
+#define MAX_GPIO_NUM    31
 #define MIN_FREQ        1
 #define MAX_FREQ        1000000
 #define MIN_RANGE       1
