@@ -10,20 +10,17 @@ only signal software generates in `spi1` is CS (chip select), which sidesteps
 the three-device limit of native CS and avoids known timing issues - the same
 choice the Linux mainline driver makes.
 
-## Installation
+## Dependency
 
-1. There is no standalone example. Consumers compile `spi0.c` / `spi1.c`
- together with `pibase.c` as part of their own build:
- ```bash
- gcc -O2 -Wall -I.. -c spi0.c spi1.c
- ```
-
-2. `spi0` places control blocks and payloads in the DMA buffer, so it needs the
- [`dma-buffer`](../dma-buffer/) module. `spi1` does not use it and works
- without it:
+- [`dma-buffer`](../dma-buffer/) — **required by `spi0` only**, which places
+ its DMA control blocks and payloads in that buffer. `spi1` never touches it
+ and works without the module:
  ```bash
  sudo insmod ../dma-buffer/dma_buffer.ko
  ```
+
+- `pibase.c/h` — the shared register and DMA-buffer mapping layer, compiled in
+ alongside this module.
 
 ## How to use — spi0
 

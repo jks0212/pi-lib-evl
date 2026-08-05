@@ -21,18 +21,17 @@ utilities.
   (GPIO 1-31, up to 31 channels)
 - Duty resolution (range) is freely chosen from 1 to 10000
 
-## Installation
+## Dependency
 
-1. Build:
- ```bash
- make
- ```
-
-2. Waveforms are pushed through DMA, so the [`dma-buffer`](../dma-buffer/)
- module must be loaded first:
+- [`dma-buffer`](../dma-buffer/) — **required**. Waveforms are pushed through
+ DMA, so the kernel module has to be loaded before
+ `init_pilib(PIBASE_INIT_DMABUF)`:
  ```bash
  sudo insmod ../dma-buffer/dma_buffer.ko
  ```
+
+- `pibase.c/h` — the shared register and DMA-buffer mapping layer, compiled in
+ alongside this module.
 
 ## How to use — pwm
 
@@ -123,6 +122,9 @@ DShot throttle (0=stop, 1-47=special commands, 48-2047=throttle). Branch on
 `esc_proto_min_us` / `max_us` / `motor_count` / `current_us` / `name` / `dump`.
 
 ## Tools — esc_cal / motor_test
+
+Both are built by `make` in this directory.
+
 ```
 sudo ./esc_cal      # ESC throttle range calibration (1-8 channels at once)
 sudo ./motor_test   # interactive per-motor output test (analog and DShot)
