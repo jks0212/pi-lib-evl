@@ -2,8 +2,8 @@
 
 `pi-dma-buffer` is a Linux kernel module for the Raspberry Pi that allocates and uses uncached memory. It reserves a fixed-size buffer of 1 MB by default, which can be modified by changing the `BUFFER_SIZE` in the source code.
 
-Within this library only [`pwm`](../pwm/) and `spi0` need it — they place DMA
-control blocks and payloads in this buffer. [`i2c`](../i2c/) and `spi1` run
+Within this library only [`pwm`](../pwm/) and [`spi0`](../spi/) need it — they place DMA
+control blocks and payloads in this buffer. [`i2c`](../i2c/) and [`spi1`](../spi/) run
 without it: initialise them with `init_pilib(PIBASE_INIT_NONE)` and
 `/dev/dma_buffer` is never opened.
 
