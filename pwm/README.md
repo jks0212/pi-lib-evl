@@ -15,8 +15,8 @@ PWM/OneShot, Digital DShot)을 얹은 per-motor API 다. LED·서보·범용 파
 ## Features
 
 - 1 µs 분해능, GPIO 당 최대 1 MHz
-- GPIO 마다 다른 주파수를 동시에 구동 가능 (GPIO 1~31, 최대 31채널)
-- 듀티 분해능(range)은 1~10000 임의 지정
+- GPIO 마다 다른 주파수를 동시에 구동 가능 (GPIO 1-31, 최대 31채널)
+- 듀티 분해능(range)은 1-10000 임의 지정
 
 ## Installation
 
@@ -129,11 +129,11 @@ sudo ./motor_test   # 모터별 인터랙티브 출력 테스트 (Analog + DShot
 
 - root 권한이 필요하다 (`/dev/mem`, `/dev/dma_buffer` 접근).
 - **GPIO 상한이 31 인 이유**: 파형이 `GPSET0`/`GPCLR0` 로만 나가는데 이 두
-  레지스터가 bank0(GPIO 0~31)만 덮기 때문이다. Analog·DShot 모두 같은 제약을
+  레지스터가 bank0(GPIO 0-31)만 덮기 때문이다. Analog·DShot 모두 같은 제약을
   받는다. 참고로 40핀 헤더에는 GPIO 27 까지만 노출되므로 일반 Model B 에서
-  실제로 쓸 수 있는 것은 1~27 이고, 28~31 은 Compute Module 처럼 해당 핀이
+  실제로 쓸 수 있는 것은 1-27 이고, 28-31 은 Compute Module 처럼 해당 핀이
   나오는 보드에서만 의미가 있다.
-- 주파수가 서로 다르면 최대 ~1µs 의 지터가 생길 수 있다. 모든 채널의
+- 주파수가 서로 다르면 최대 약 1µs 의 지터가 생길 수 있다. 모든 채널의
   주파수가 같을 때 버퍼 사용량이 가장 적고 지터도 최소가 된다. 다른 값을
   써야 한다면 배수 관계가 가까울수록 유리하다 (1Hz+5Hz 나 500Hz+1kHz 가
   1Hz+1kHz 보다 버퍼를 덜 쓴다).
