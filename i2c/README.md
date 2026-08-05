@@ -10,16 +10,6 @@ straight from a real-time (OOB) loop. `write`/`read`/`read_regs`/`bus_recover`
 use only register polling and `clock_gettime(CLOCK_MONOTONIC)` (a pure memory
 read through the aarch64 vDSO), while `init`/`exit`/`dump` are in-band only.
 
-## Installation
-
-There is no standalone example. Consumers compile `i2c1.c` together with
-`pibase.c` as part of their own build. The [`dma-buffer`](../dma-buffer/)
-kernel module is not required.
-
-```bash
-gcc -O2 -Wall -I.. -c i2c1.c
-```
-
 ## How to use
 
 1. Initialise. pibase only needs the register maps, so `PIBASE_INIT_NONE` is
