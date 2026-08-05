@@ -7,7 +7,7 @@ stock Raspberry Pi.
 
 | Module | Description |
 |---|---|
-| [`pwm`](pwm/) | Motor output library generating PWM pulses or ESC signals (PWM/OneShot/DShot) over DMA-to-GPIO |
+| [`pwm`](pwm/) | General-purpose PWM waveform generation over DMA-to-GPIO, with a per-GPIO frequency and duty cycle, plus an ESC signalling layer (PWM/OneShot/DShot) on top |
 | [`spi`](spi/) | Two independent SPI drivers: SPI0 (DMA) for a single fast device, SPI1 for multiple devices |
 | [`i2c`](i2c/) | Kernel-bypassing BSC1 hardware I2C master, callable from a real-time loop |
 | [`dma-buffer`](dma-buffer/) | Kernel module exposing a 1 MB uncached DMA buffer as `/dev/dma_buffer`, used only by PWM and SPI0 |
