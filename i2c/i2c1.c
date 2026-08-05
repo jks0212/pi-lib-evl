@@ -28,9 +28,9 @@
 #define PHYS_BSC1_OFS   0x804000UL
 #define SDA_GPIO        2
 #define SCL_GPIO        3
-#define GPIO_ALT0       4           /* GPFSEL 인코딩 */
+#define GPIO_ALT0       4           /* GPFSEL encoding */
 
-#define CLKT_DEFAULT    64          /* SCL사이클. @400kHz = 160µs */
+#define CLKT_DEFAULT    64          /* in SCL cycles; 160 us at 400 kHz */
 #define FIFO_DEPTH      16
 
 static volatile uint32_t *s_reg      = NULL;
@@ -38,8 +38,8 @@ static int      s_scl_hz    = 0;
 static int      s_core_hz   = 0;
 static int      s_cdiv      = 0;
 static int      s_clkt      = CLKT_DEFAULT;
-static bool     s_unbound   = false;   /* init 이 커널 드라이버를 unbind 했나 */
-static uint32_t s_last_s    = 0;       /* 최근 실패 시점의 S 스냅샷 (진단) */
+static bool     s_unbound   = false;   /* did init unbind the kernel driver? */
+static uint32_t s_last_s    = 0;       /* snapshot of S at the last failure, for diagnosis */
 
 static inline uint64_t s_now_ns(void)
 {
@@ -48,12 +48,12 @@ static inline uint64_t s_now_ns(void)
     return (uint64_t)t.tv_sec * 1000000000ULL + (uint64_t)t.tv_nsec;
 }
 
-/* 트랜잭션 SW 데드라인 예산.
- * nominal = (len+2 바이트: addr+여유 포함) × 10비트 / SCL
- * stretch = 바이트마다 CLKT 상한까지 스트레칭된다는 최악 가정
- * 예산 = 2×(nominal+stretch) + 300µs — 2× 는 core 다운클럭(SCL 반토막)과
- * FIFO/재개 오버헤드 마진. 정상 전송은 nominal 에 끝나고 이 값은 고장 시
- * 최악 반환시간(수 ms)일 뿐이다. */
+/* SW deadline budget for a transaction.
+ * nominal = (len+2 bytes, covering the address plus slack) * 10 bits / SCL
+ * stretch = worst case, assuming every byte stretches to the CLKT limit
+ * budget  = 2 * (nominal + stretch) + 300 us. The 2x covers a core downclock
+ * (halving SCL) and FIFO/resume overhead. Normal transfers finish at nominal;
+ * this bound is only the worst-case return time on failure, a few ms. */
 static inline uint64_t s_budget_ns(int len)
 {
     uint64_t bytes = (uint64_t)len + 2;
@@ -61,25 +61,28 @@ static inline uint64_t s_budget_ns(int len)
     return 2 * (bits * 1000000000ULL / (uint64_t)s_scl_hz) + 300000ULL;
 }
 
-/* 에러 경로 정리: 진행 중 전송 중단 + FIFO 클리어 + 래치 상태 클리어 +
- * 엔진 idle 복귀 대기. OOB-safe(유한 폴링).
+/* Error-path cleanup: abort the transfer in flight, clear the FIFO, clear the
+ * latched status, then wait for the engine to return to idle. OOB-safe, with
+ * bounded polling.
  *
- * ★ 마지막 대기가 필수인 이유(실측): READ 트랜잭션을 CLEAR 로 중단하면
- * BSC 상태머신이 NACK+STOP 을 와이어로 마저 배출하며 정리된다(커널
- * i2c-bcm2835.c 의 "Note about I2C_C_CLEAR on error" 주석과 동일 현상).
- * 배출이 끝나기(TA=0) 전에 다음 ST 를 걸면 그 트랜잭션이 먹혀 타임아웃된다
- * — 빈 버스 스캔에서 NACK 다음 주소마다 EE 가 나오던 원인. 상한 1ms
- * (@100kHz 수 바이트 시간)의 유한 대기로 오염을 차단한다. */
+ * The final wait is required (observed in practice): aborting a READ with
+ * CLEAR makes the BSC state machine finish flushing NACK+STOP onto the wire as
+ * it tidies up - the same behaviour the kernel's i2c-bcm2835.c describes in
+ * its "Note about I2C_C_CLEAR on error" comment. Issuing the next ST before
+ * that flush completes (TA=0) swallows the new transaction and it times out,
+ * which is why scanning an empty bus produced EE on every address following a
+ * NACK. A bounded 1 ms wait (a few byte times at 100 kHz) blocks that
+ * contamination. */
 static void s_fail_cleanup(uint32_t st_snapshot)
 {
     s_last_s = st_snapshot;
     s_reg[REG_IDX(I2C_C)] = I2C_C_I2CEN | I2C_C_CLEAR;
     s_reg[REG_IDX(I2C_S)] = I2C_S_CLKT | I2C_S_ERR | I2C_S_DONE;
 
-    uint64_t dl = s_now_ns() + 1000000ULL;           /* ★ 상한 1ms */
+    uint64_t dl = s_now_ns() + 1000000ULL;           /* 1 ms upper bound */
     while ((s_reg[REG_IDX(I2C_S)] & I2C_S_TA) && s_now_ns() < dl)
         ;
-    /* 배출 과정에서 재래치될 수 있는 비트 최종 클리어 */
+    /* final clear of bits that can re-latch during the flush */
     s_reg[REG_IDX(I2C_S)] = I2C_S_CLKT | I2C_S_ERR | I2C_S_DONE;
 }
 
@@ -109,10 +112,10 @@ static int s_read_body(uint8_t *buf, int len, uint64_t deadline)
         }
         got = s_drain_rx(buf, got, len);
         if (st & I2C_S_DONE) {
-            got = s_drain_rx(buf, got, len);   /* DONE 관측 후 잔여 드레인 */
+            got = s_drain_rx(buf, got, len);   /* drain what remains after observing DONE */
             break;
         }
-        if (s_now_ns() > deadline) {           /* ★ 상한 데드라인 — 무한대기 금지 */
+        if (s_now_ns() > deadline) {           /* upper deadline: never wait forever */
             s_fail_cleanup(st);
             return I2C1_ETIMEOUT;
         }
@@ -123,17 +126,17 @@ static int s_read_body(uint8_t *buf, int len, uint64_t deadline)
 
 int i2c1_write(uint8_t addr, const uint8_t *buf, int len)
 {
-    /* len==0(주소-only 프로브) 금지 — BSC 는 0-길이 전송을 지원하지 않아
-     * 주소가 와이어에 실리지 않은 채 DONE 이 서는 유령 ACK 가 난다(빈 버스
-     * 스캔 실측: 실행마다 다른 주소들이 ACK 로 표시됨). 프로브는 1바이트
-     * read 를 사용할 것. */
+    /* len==0 (an address-only probe) is rejected: the BSC does not support
+     * zero-length transfers and raises DONE without the address ever reaching
+     * the wire, producing a phantom ACK. Scanning an empty bus showed
+     * different addresses ACKing on each run. Probe with a 1-byte read. */
     if (!s_reg || addr > 0x7F || len < 1 || len > 0xFFFF || !buf)
         return I2C1_EPARAM;
 
     s_setup_xfer(addr, len);
 
     int sent = 0;
-    while (sent < len && sent < FIFO_DEPTH)            /* 프라임 (최대 16) */
+    while (sent < len && sent < FIFO_DEPTH)            /* prime the FIFO (up to 16) */
         s_reg[REG_IDX(I2C_FIFO)] = buf[sent++];
 
     s_reg[REG_IDX(I2C_C)] = I2C_C_I2CEN | I2C_C_ST;
@@ -149,7 +152,7 @@ int i2c1_write(uint8_t addr, const uint8_t *buf, int len)
             break;
         while (sent < len && (s_reg[REG_IDX(I2C_S)] & I2C_S_TXD))
             s_reg[REG_IDX(I2C_FIFO)] = buf[sent++];
-        if (s_now_ns() > deadline) {                   /* ★ 상한 데드라인 */
+        if (s_now_ns() > deadline) {                   /* upper deadline */
             s_fail_cleanup(st);
             return I2C1_ETIMEOUT;
         }
@@ -186,14 +189,17 @@ int i2c1_read_regs(uint8_t addr, uint8_t reg, uint8_t *buf, int len)
     s_reg[REG_IDX(I2C_FIFO)] = reg;
     s_reg[REG_IDX(I2C_C)]    = I2C_C_I2CEN | I2C_C_ST;
 
-    /* 2) 쓰기가 개시되고(TA) reg 바이트가 FIFO 를 떠난(TXE) 뒤 READ ST 를
-     * 겹쳐 걸면 컨트롤러가 STOP 없이 repeated start 를 만든다(BCM BSC 관용
-     * 기법). ★TA 만 보고 전환하면 안 된다 — TA 는 주소 바이트 송신 중에
-     * 이미 서므로, reg 바이트가 FIFO 에 남은 채 방향이 바뀌어 그 바이트가
-     * 송신되지 않고 RX 로 되읽히는 오염이 생긴다(실측: 첫 RX 바이트=reg 값).
-     * TXE 까지 확인하면 reg 는 시프터로 넘어간 뒤라 안전하다.
-     * 이미 DONE 이면(쓰기가 그새 끝남) 그대로 진행 — Sr 대신 P+S 가 되지만
-     * 기능상 동일하게 읽힌다. NACK/CLKT 는 여기서도 즉시 반환. */
+    /* 2) Once the write has started (TA) and the register byte has left the
+     * FIFO (TXE), overlapping a READ ST makes the controller emit a repeated
+     * start with no STOP - the customary trick on the BCM BSC. Do not switch
+     * on TA alone: TA is already set while the address byte is going out, so
+     * the direction would change with the register byte still in the FIFO,
+     * and that byte would be read back as RX instead of being sent (observed:
+     * the first RX byte equalled the register value). Waiting for TXE means
+     * the register byte has moved into the shifter and it is safe.
+     * If DONE is already set (the write finished in the meantime) just carry
+     * on - the bus sees P+S rather than Sr, which reads identically. NACK and
+     * CLKT still return immediately here. */
     for (;;) {
         uint32_t st = s_reg[REG_IDX(I2C_S)];
         if (st & (I2C_S_CLKT | I2C_S_ERR)) {
@@ -203,14 +209,15 @@ int i2c1_read_regs(uint8_t addr, uint8_t reg, uint8_t *buf, int len)
         if ((st & I2C_S_DONE) ||
             ((st & I2C_S_TA) && (st & I2C_S_TXE)))
             break;
-        if (s_now_ns() > deadline) {                   /* ★ 상한 데드라인 */
+        if (s_now_ns() > deadline) {                   /* upper deadline */
             s_fail_cleanup(st);
             return I2C1_ETIMEOUT;
         }
     }
 
-    /* 3) repeated start 로 읽기 전환. 쓰기 단계의 DONE 잔재는 여기서 클리어
-     * (읽기 DONE 은 최소 1바이트 시간(수십 µs) 뒤라 오클리어 없음). */
+    /* 3) Switch to reading with a repeated start. Any DONE left over from the
+     * write phase is cleared here; the read's own DONE cannot arrive for at
+     * least one byte time (tens of us), so nothing is cleared by mistake. */
     s_reg[REG_IDX(I2C_DLEN)] = (uint32_t)len;
     s_reg[REG_IDX(I2C_C)]    = I2C_C_I2CEN | I2C_C_ST | I2C_C_READ;
     s_reg[REG_IDX(I2C_S)]    = I2C_S_DONE;
@@ -235,8 +242,8 @@ int i2c1_set_stretch_timeout(int scl_cycles)
 }
 
 /* =========================================================================
- * 버스 리커버리 (OOB-safe): 핀을 GPIO 로 회수해 SCL 9펄스 + STOP.
- * 오픈드레인 에뮬레이션 — low 구동 = output(사전 clear), 해방 = input(풀업).
+ * Bus recovery (OOB-safe): reclaim the pins as GPIO, then 9 SCL pulses + STOP.
+ * Open-drain emulation: driving low = output (pre-cleared), release = input.
  * ========================================================================= */
 static inline int s_sda_level(void)
 {
@@ -247,24 +254,24 @@ int i2c1_bus_recover(void)
 {
     if (!s_reg) return I2C1_EPARAM;
 
-    /* 진행 중 전송 폐기 후 핀 회수 */
+    /* discard the transfer in flight, then reclaim the pins */
     s_fail_cleanup(s_reg[REG_IDX(I2C_S)]);
-    pibase_gpio_clear(SDA_GPIO);              /* output 전환 시 low 가 되도록 선클리어 */
+    pibase_gpio_clear(SDA_GPIO);              /* pre-clear so switching to output drives low */
     pibase_gpio_clear(SCL_GPIO);
-    pibase_gpio_set_mode_input(SDA_GPIO);     /* SDA 해방 */
-    pibase_gpio_set_mode_input(SCL_GPIO);     /* SCL 해방 */
+    pibase_gpio_set_mode_input(SDA_GPIO);     /* release SDA */
+    pibase_gpio_set_mode_input(SCL_GPIO);     /* release SCL */
     pibase_busy_wait_ns(5000);
 
-    /* SCL 9펄스(~100kHz): 슬레이브가 물고 있는 미완 바이트를 클럭아웃.
-     * SDA 가 먼저 풀리면 조기 종료. */
+    /* Nine SCL pulses at about 100 kHz to clock out the unfinished byte the
+     * slave is holding. Stops early once SDA is released. */
     for (int i = 0; i < 9 && !s_sda_level(); i++) {
         pibase_gpio_set_mode_output(SCL_GPIO);   /* SCL low */
         pibase_busy_wait_ns(5000);
-        pibase_gpio_set_mode_input(SCL_GPIO);    /* SCL high(해방) */
+        pibase_gpio_set_mode_input(SCL_GPIO);    /* SCL high (released) */
         pibase_busy_wait_ns(5000);
     }
 
-    /* STOP: SCL high 상태에서 SDA low→high */
+    /* STOP: SDA low->high while SCL is high */
     pibase_gpio_set_mode_output(SDA_GPIO);       /* SDA low */
     pibase_busy_wait_ns(5000);
     pibase_gpio_set_mode_input(SDA_GPIO);        /* SDA high = STOP */
@@ -272,15 +279,15 @@ int i2c1_bus_recover(void)
 
     int freed = s_sda_level();
 
-    /* ALT0 복원 */
+    /* restore ALT0 */
     pibase_gpio_set_alt(SDA_GPIO, GPIO_ALT0);
     pibase_gpio_set_alt(SCL_GPIO, GPIO_ALT0);
 
     return freed ? I2C1_OK : I2C1_ESTUCK;
 }
 
-/* 커널 i2c-bcm2835 가 BSC1 을 잡고 있으면 sysfs 로 unbind.
- * 반환: 0 = 원래 미바인딩, 1 = unbind 수행, -1 = 실패 */
+/* Unbind through sysfs if the kernel i2c-bcm2835 driver holds BSC1.
+ * Returns 0 if it was not bound, 1 if it was unbound, -1 on failure. */
 static int s_kernel_driver_unbind(void)
 {
     char dev[24], path[96];
@@ -288,7 +295,7 @@ static int s_kernel_driver_unbind(void)
              (unsigned)(pibase_phys_base_reg + PHYS_BSC1_OFS));
     snprintf(path, sizeof(path), "/sys/devices/platform/soc/%s/driver", dev);
     if (access(path, F_OK) != 0)
-        return 0;                                 /* 드라이버 미바인딩 */
+        return 0;                                 /* driver was not bound */
 
     snprintf(path, sizeof(path), "/sys/devices/platform/soc/%s/driver/unbind", dev);
     int fd = open(path, O_WRONLY);
@@ -312,12 +319,12 @@ static void s_kernel_driver_rebind(void)
     snprintf(dev, sizeof(dev), "%08x.i2c",
              (unsigned)(pibase_phys_base_reg + PHYS_BSC1_OFS));
     int fd = open("/sys/bus/platform/drivers/i2c-bcm2835/bind", O_WRONLY);
-    if (fd < 0) return;                           /* 모듈 언로드 등 — 무시 */
+    if (fd < 0) return;                           /* module unloaded and such; ignore */
     if (write(fd, dev, strlen(dev)) < 0) { /* best-effort */ }
     close(fd);
 }
 
-/* core(VPU) 클럭 자동 감지: debugfs → 실패 시 모델별 기본값 */
+/* Auto-detect the core (VPU) clock: debugfs first, per-model default after */
 static int s_detect_core_hz(void)
 {
     int fd = open("/sys/kernel/debug/clk/vpu/clk_rate", O_RDONLY);
@@ -334,8 +341,8 @@ static int s_detect_core_hz(void)
     int hz = (pibase_phys_base_reg == BCM2711_BASE_REG) ? 500000000 :
              (pibase_phys_base_reg == BCM2837_BASE_REG) ? 400000000 :
                                                           250000000;
-    fprintf(stderr, "i2c1: VPU clk_rate 읽기 실패 — 기본 %dMHz 가정 "
-            "(정확한 SCL 필요시 core_hz 인자로 명시)\n", hz / 1000000);
+    fprintf(stderr, "i2c1: cannot read VPU clk_rate, assuming %d MHz "
+            "(pass core_hz explicitly if the exact SCL matters)\n", hz / 1000000);
     return hz;
 }
 
@@ -366,11 +373,12 @@ int i2c1_init(int scl_hz, int core_hz)
     s_core_hz = (core_hz > 0) ? core_hz : s_detect_core_hz();
     s_scl_hz  = scl_hz;
 
-    /* CDIV 는 짝수(홀수는 HW 가 내림) — 명시적으로 내림해 실제값과 일치시킴 */
+    /* CDIV must be even (the HW rounds odd values down); round explicitly so the
+     * stored value matches what the hardware uses */
     s_cdiv = (s_core_hz / scl_hz) & ~1;
     if (s_cdiv < 2)      s_cdiv = 2;
     if (s_cdiv > 0xFFFE) s_cdiv = 0xFFFE;
-    s_scl_hz = s_core_hz / s_cdiv;                /* 실제 SCL 로 갱신 */
+    s_scl_hz = s_core_hz / s_cdiv;                /* update to the actual SCL */
 
     pibase_gpio_set_alt(SDA_GPIO, GPIO_ALT0);
     pibase_gpio_set_alt(SCL_GPIO, GPIO_ALT0);
@@ -378,18 +386,19 @@ int i2c1_init(int scl_hz, int core_hz)
     s_reg[REG_IDX(I2C_C)]    = I2C_C_I2CEN | I2C_C_CLEAR;
     s_reg[REG_IDX(I2C_S)]    = I2C_S_CLKT | I2C_S_ERR | I2C_S_DONE;
     s_reg[REG_IDX(I2C_DIV)]  = (uint32_t)s_cdiv;
-    /* 데이터 지연(커널 드라이버와 동일 산식): FEDL/REDL < CDIV/2 보장 */
+    /* Data delay, same formula as the kernel driver: keeps FEDL/REDL < CDIV/2 */
     {
         uint32_t fedl = (uint32_t)(s_cdiv / 16); if (fedl < 1) fedl = 1;
         uint32_t redl = (uint32_t)(s_cdiv / 4);  if (redl < 1) redl = 1;
         s_reg[REG_IDX(I2C_DEL)] = (fedl << 16) | redl;
     }
     s_clkt = CLKT_DEFAULT;
-    s_reg[REG_IDX(I2C_CLKT)] = (uint32_t)s_clkt;  /* ★ HW 스트레칭 상한 ON */
+    s_reg[REG_IDX(I2C_CLKT)] = (uint32_t)s_clkt;  /* enable the HW stretch limit */
 
-    /* 예방적 버스 리커버리 — 이전 실행(비정상 종료 포함)이 슬레이브를 바이트
-     * 중간에 버려뒀으면 첫 트랜잭션이 타임아웃된다(실측). SCL 9펄스+STOP 으로
-     * 슬레이브 상태를 정리하고 시작한다(~200µs). */
+    /* Pre-emptive bus recovery: if a previous run (including an abnormal exit)
+     * left a slave mid-byte, the first transaction times out - observed in
+     * practice. Start by tidying the slave state with 9 SCL pulses plus a
+     * STOP, which costs about 200 us. */
     i2c1_bus_recover();
 
     printf("i2c1: init OK (BSC1 @%08x, GPIO%d/%d ALT0)\n"

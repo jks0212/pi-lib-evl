@@ -28,9 +28,10 @@
  * Drives per-motor signals via esc_protocols.h, covering both backends:
  *   - Analog (pwm):  Standard PWM 50/100/200/400 Hz, OneShot125/42.
  *     Values are pulse widths in microseconds.
- *   - Digital (dshot):  DShot150 (검증·권장), DShot300 (⚠실험 전용 — 간헐 지터,
- *     정밀제어 부적합. 근거는 dshot.h 참조). Values are raw DShot throttle
- *     (0=stop, 1-47=특수커맨드, 48-2047=throttle). Pins must be bank0 GPIO 1-31.
+ *   - Digital (dshot):  DShot150 (verified, recommended), DShot300
+ *     (experimental - intermittent jitter, unsuitable for precise control; see
+ *     dshot.h). Values are raw DShot throttle (0=stop, 1-47=special commands,
+ *     48-2047=throttle). Pins must be bank0 GPIO 1-31.
  *
  * Useful for verifying ESC response and confirming throttle ranges after
  * calibration, for either backend through one unified interface.
@@ -64,8 +65,9 @@ static int          s_gpios[MAX_MOTORS];
 static int          s_motor_count;
 static EscProtoCtx *s_esc;
 
-/* DShot 은 0(MOTOR_STOP)이 throttle 범위(min_us..max_us) 밖의 별도 유효값
- * — esc_proto_set()/set_all() 과 동일한 예외 규칙(esc_protocols.h 참조). */
+/* For DShot, 0 (MOTOR_STOP) is a separate valid value outside the throttle
+ * range (min_us..max_us) - the same exception esc_proto_set()/set_all() make;
+ * see esc_protocols.h. */
 static int value_ok(int val)
 {
     if (esc_proto_is_digital(s_esc) && val == 0) return 1;
@@ -151,8 +153,8 @@ int main(void)
     printf("    state           — register dump (digital only)\n");
     printf("    q               — stop all and quit\n");
     if (digital)
-        printf("  ⚠ DShot: 값 1-47 은 throttle 이 아니라 특수커맨드 영역입니다.\n"
-               "  ⚠ 프로펠러 제거 상태에서만 테스트하세요.\n");
+        printf("  ! DShot: values 1-47 are special commands, not throttle.\n"
+               "  ! Test with the propellers removed.\n");
     printf("------------------------------------------------------------\n\n");
 
     char line[64];
@@ -188,7 +190,7 @@ int main(void)
             if (!value_ok(val)) {
                 printf("  [!] Out of range: %d-%d%s\n",
                        esc_proto_min_us(s_esc), esc_proto_max_us(s_esc),
-                       digital ? " (0=stop 은 예외)" : "");
+                       digital ? " (0=stop is the exception)" : "");
                 continue;
             }
             if (esc_proto_set_all(s_esc, val) < 0 || esc_proto_apply(s_esc) < 0) {
@@ -211,7 +213,7 @@ int main(void)
             if (!value_ok(val)) {
                 printf("  [!] Out of range: %d-%d%s\n",
                        esc_proto_min_us(s_esc), esc_proto_max_us(s_esc),
-                       digital ? " (0=stop 은 예외)" : "");
+                       digital ? " (0=stop is the exception)" : "");
                 continue;
             }
             if (esc_proto_set(s_esc, gpio, val) < 0 || esc_proto_apply(s_esc) < 0) {

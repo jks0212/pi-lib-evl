@@ -83,40 +83,43 @@
 
 #define SPI_MAX_XFER     256    // max bytes per DMA SPI transfer
 
-/* init_pilib(PIBASE_INIT_DMABUF) 이후 호출하고, exit_pilib() 이전에
- * exit_spi_module() 을 부른다. DMA CB/페이로드를 DMA 버퍼에 배치하므로
- * DMABUF 없이 초기화되면 실패한다.
+/* Call after init_pilib(PIBASE_INIT_DMABUF), and call exit_spi_module()
+ * before exit_pilib(). DMA control blocks and payloads live in the DMA buffer,
+ * so this fails if pibase was initialised without DMABUF.
  *
- * clk_div: SPI freq = core_clk / clk_div (200 MHz 코어에서 200 → 1 MHz).
- * 반환 0 / -1. */
+ * clk_div: SPI freq = core_clk / clk_div (200 gives 1 MHz on a 200 MHz core).
+ * Returns 0 / -1. */
 int  init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx);
 
-/* 전송 사이에 호출. config 레지스터 접근과 대량 데이터 읽기의 클럭 한계가
- * 다른 디바이스에서 config 구간만 느리게 전환할 때 쓴다. init 전에는 no-op. */
+/* Call between transfers. Useful on devices whose config-register access and
+ * bulk reads have different clock limits, to slow only the config phase.
+ * No-op before init. */
 void spi_set_clkdiv(int clk_div);
 
 void exit_spi_module(void);
 
-/* CPU 폴링 블로킹 전송. rx 는 NULL 이면 수신을 버린다. 0 / -1. */
+/* Blocking CPU-polled transfer. A NULL rx discards received data. 0 / -1. */
 int spi_poll_xfer(const uint8_t *tx, uint8_t *rx, size_t len);
 
-/* TX/RX DMA 동시 구동. usleep() 으로 완료까지 블로킹 — OOB 에서 안전하지 않다.
- * 1 ≤ n ≤ SPI_MAX_XFER. 0 / -1(DMA 에러) / -2(타임아웃). */
+/* Runs TX and RX DMA together, blocking until completion via usleep(), so it
+ * is NOT safe in OOB context. 1 <= n <= SPI_MAX_XFER.
+ * Returns 0 / -1 (DMA error) / -2 (timeout). */
 int spi_dma_xfer(const uint8_t *tx, uint8_t *rx, uint32_t n);
 
 /*
- * OOB 안전 논블로킹 쌍 — 루프에서 start 와 collect 를 짝지어 쓴다. start 는
- * 완료를 기다리지 않고 즉시 반환하고, collect 는 DMA_CS 를 읽어(syscall 없음)
- * 완료됐을 때만 RX 를 복사한다.
- *   collect 반환: 0(완료) / -1(DMA 에러) / -2(진행 중)
- * 첫 collect() 이전에 반드시 start() 가 선행돼야 한다 — 아니면 -2 가 난다.
+ * OOB-safe non-blocking pair: use start and collect together in a loop. start
+ * returns immediately without waiting for completion, and collect reads DMA_CS
+ * (no syscall) and copies RX out only once the transfer is done.
+ *   collect returns: 0 (done) / -1 (DMA error) / -2 (still running)
+ * A start() must precede the first collect(), otherwise it returns -2.
  */
 int spi_dma_start(const uint8_t *tx, uint32_t n);
 int spi_dma_collect(uint8_t *rx, uint32_t n);
 
-/* spi_dma_start() 와 같되 DMA 채널 리셋(각 ~10us 세틀 busy-wait) 여부를 고른다.
- * collect() 가 두 채널의 유휴를 확인한 뒤에만 성공 처리하므로, 연속 호출
- * 구간에서는 reset_channels=false 로 생략해도 안전하다. */
+/* Same as spi_dma_start(), but chooses whether to reset the DMA channels
+ * (about 10 us of busy-wait settle each). collect() only reports success after
+ * confirming both channels are idle, so back-to-back calls can safely skip the
+ * reset with reset_channels=false. */
 int spi_dma_start_ex(const uint8_t *tx, uint32_t n, bool reset_channels);
 
 #endif /* SPI0_H */

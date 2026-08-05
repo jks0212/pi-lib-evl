@@ -30,72 +30,77 @@
 #include "pibase.h"
 
 /* =========================================================================
- * dshot — DMA→GPIO 방식 DShot150
+ * dshot — DShot150 over DMA->GPIO
  * =========================================================================
- * PWM 블록을 1MHz 페이서로 쓰고, DMA CB 체인이
- * GPSET0/GPCLR0 에 직접 써서 DShot 파형을 만든다:
- *   이벤트 e = gpio_cb(mask → GPSET0/GPCLR0) + delay_cb(dummy → PWM FIF1,
- *              txfr_len=4×µs → PWM DREQ 로 µs 단위 지연)
+ * The PWM block runs as a 1 MHz pacer while a DMA CB chain writes GPSET0/
+ * GPCLR0 directly to shape the DShot waveform:
+ *   event e = gpio_cb(mask -> GPSET0/GPCLR0) + delay_cb(dummy -> PWM FIF1,
+ *             txfr_len=4*us -> PWM DREQ paces the delay in whole us)
  *
- * ⚠ 분해능은 1µs(PWM 1MHz 페이서) → 1µs 그리드로 근사한다. 엣지 지터는
- *   gpio_cb 를 PWM DREQ 에 페이싱해 하드웨어 클럭 그리드에 락하므로 10ns 급
- *   (no-DREQ 면 200ns 실측). 남는 오차는 양자화·페이싱 여유:
- *     DShot150: T=6µs T0H=2 T1H=4 (≈167kbit, 마진±1µs) — ★검증·권장.
- *               엣지 지터 10ns 급, 파형 안정.
- *     DShot300: T=3µs T0H=1 T1H=2 (≈333kbit, 마진±0.5µs) — ⚠실험 전용.
+ * ! Resolution is 1 us (the 1 MHz pacer), so timings are approximated on a
+ *   1 us grid. Edge jitter stays around 10 ns because gpio_cb is paced by the
+ *   PWM DREQ and therefore locked to the hardware clock grid (measured 200 ns
+ *   without DREQ). What remains is quantisation and pacing headroom:
+ *     DShot150: T=6us T0H=2 T1H=4 (~167 kbit, +/-1 us margin) — verified,
+ *               recommended. Edge jitter ~10 ns, waveform stable.
+ *     DShot300: T=3us T0H=1 T1H=2 (~333 kbit, +/-0.5 us margin) —
+ *               experimental only.
  *
- * ⚠ DShot300 은 간헐적 지터가 발생한다 — 3µs 비트를 1µs 슬롯 3개로 쪼개면
- *   delay_cb 가 슬롯당 FIFO 1워드만 채워 페이싱 여유가 없다(150 은 2워드로
- *   2배 여유). 정밀 제어가 필요하면 DShot150 을 사용할 것.
+ * ! DShot300 shows intermittent jitter: splitting a 3 us bit into three 1 us
+ *   slots leaves delay_cb filling only one FIFO word per slot, so there is no
+ *   pacing headroom (DShot150 gets two words, twice the slack). Use DShot150
+ *   where precise control matters.
  *
- * ⚠ PWM 블록 + DMA CH5 를 pwm 과 공유 → pwm/esc_protocols(아날로그)와
- *   동시 사용 불가. GPSET0/GPCLR0(bank0)만 → 핀 1-31.
+ * ! Shares the PWM block and DMA CH5 with pwm, so it cannot run alongside
+ *   pwm/esc_protocols (analog). GPSET0/GPCLR0 only -> pins 1-31.
  * ========================================================================= */
 
 #define DSHOT_MAX_MOTORS   8
 #define DSHOT_THROTTLE_MIN 48
 #define DSHOT_THROTTLE_MAX 2047
-/* 프레임 반복(재전송) 주파수는 dshot_init 의 frame_hz 인자로 받는다 —
- * 프로토콜별 기본값은 esc_protocols.c PROTO_TABLE 의 freq_hz 가 단일 출처. */
+/* The frame repeat (retransmit) rate comes from dshot_init's frame_hz —
+ * per-protocol defaults live in PROTO_TABLE.freq_hz in esc_protocols.c. */
 
-/* 지원 속도. 1µs 그리드 근사값(µs)은 .c 의 SPECS[] 참조. */
+/* Supported speeds. The 1 us grid approximations live in SPECS[] in the .c. */
 typedef enum {
-    DSHOT_SPEED_150 = 0,   /* T=6 T0H=2 T1H=4 (≈167kbit) — ★검증·권장 */
-    DSHOT_SPEED_300 = 1,   /* T=3 T0H=1 T1H=2 (≈333kbit) — ⚠실험 전용: 간헐 지터 */
+    DSHOT_SPEED_150 = 0,   /* T=6 T0H=2 T1H=4 (~167 kbit) — verified, recommended */
+    DSHOT_SPEED_300 = 1,   /* T=3 T0H=1 T1H=2 (~333 kbit) — experimental: jitter */
     DSHOT_SPEED_COUNT
 } DshotSpeed;
 
 /*
- * dshot_init — PWM 1MHz 페이서·DMA·GPIO 구성.
- *   gpios[]  : 모터 GPIO(1-31, bank0), count 1-8
+ * dshot_init — set up the 1 MHz PWM pacer, DMA and GPIO.
+ *   gpios[]  : motor GPIOs (1-31, bank0), count 1-8
  *   speed    : DSHOT_SPEED_150 / _300
- *   frame_hz : 프레임 반복(재전송) 주파수. 주기(1e6/frame_hz)에서 프레임
- *              길이(150=96µs/300=48µs)를 뺀 나머지가 idle 갭이 된다.
- *              ⚠ 제약 2가지:
- *              (1) frame_hz ≥ dshot_send 호출률 — 스플라이스 체인은 send 가
- *                  노드를 생산하고 DMA 가 1개/프레임주기로 소비하므로, 프레임이
- *                  send 보다 느리면 백로그가 트리플 버퍼를 랩해 충돌한다.
- *              (2) idle 갭은 ESC 의 프레임 경계 리셋 마진 — 수십 µs 미만으로
- *                  좁히는 것은 검증되지 않았다.
- * init_pilib() 이후 호출. 반환 0 / -1. 마지막에 value 0 프레임 1회 방출.
+ *   frame_hz : frame repeat (retransmit) rate. The idle gap is the period
+ *              (1e6/frame_hz) minus the frame length (150=96us / 300=48us).
+ *              Two constraints:
+ *              (1) frame_hz >= the dshot_send call rate. send produces chain
+ *                  nodes and DMA consumes one per frame period, so a frame
+ *                  rate slower than send lets the backlog wrap the triple
+ *                  buffer and collide.
+ *              (2) the idle gap is the ESC's frame-boundary reset margin;
+ *                  narrowing it below a few tens of us is unverified.
+ * Call after init_pilib(). Returns 0 / -1, and emits one value-0 frame last.
  */
 int  dshot_init(const int *gpios, int count, DshotSpeed speed, int frame_hz);
 
-/* value 0(MOTOR_STOP) 프레임으로 전환하고 DMA/PWM 정지 후 정리. NULL-안전. */
+/* Switch to a value-0 (MOTOR_STOP) frame, stop DMA/PWM, then clean up. */
 void dshot_exit(void);
 
 /*
- * dshot_send — 새 프레임 CB 체인을 유휴 버퍼(트리플 버퍼)에 빌드하고, 구동
- * 중인 체인의 idle CB next_cb 만 갈아끼운다(무정지 스플라이스, pwm.c 방식).
- * DMA/PWM 을 멈추지 않아 syscall 0회·수 µs — 실시간 루프에서 매 사이클 호출 가능.
- *   values[] : 모터별 DShot 값(0-2047), init 때의 gpios[] 순서.
- * 새 값은 진행 중 프레임이 끝나는 경계부터 반영(최대 ~2 프레임 = 1ms 지연).
- * DMA 가 [프레임 96µs][idle] 를 자율 반복하므로, 값이 안 바뀌면 재호출 불필요
- * (호출자가 값 갱신 시에만 부르면 됨). 반환 0 / -1.
+ * dshot_send — build the next frame's CB chain in the idle buffer (triple
+ * buffered) and swap only the running chain's idle-CB next_cb, splicing it in
+ * without stopping DMA/PWM. That costs no syscalls and a few us, so it is safe
+ * to call every cycle from a real-time loop.
+ *   values[] : per-motor DShot value (0-2047), in the init gpios[] order.
+ * New values take effect at the boundary where the frame in flight ends (up to
+ * ~2 frames, about 1 ms). DMA repeats [frame 96us][idle] on its own, so there
+ * is no need to call again while the values are unchanged. Returns 0 / -1.
  */
 int  dshot_send(const uint16_t *values);
 
-/* PWM/DMA/GPIO 레지스터 실측 덤프 — 신호 진단. */
+/* Dump the live PWM/DMA/GPIO registers for signal diagnosis. */
 void dshot_dump(void);
 
 #endif /* DSHOT_H */

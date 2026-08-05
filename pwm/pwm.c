@@ -619,10 +619,11 @@ static int s_set_frequency(int gpio, int freq)
             fprintf(stderr, "pwm: malloc failed for spots\n");
             return -1;
         }
-        /* prefault: 이 배열들은 OOB 루프(apply_pwm→s_update_*_waveform)가 매
-         * 파형 재구성마다 읽고 쓴다. malloc 은 페이지를 0-터치하지 않으므로 첫
-         * OOB 접근에서 demand-paging 폴트(EXDEMOTE)가 날 수 있다. 여기(in-band)서
-         * memset 으로 미리 커밋해 두면 mlockall(MCL_FUTURE)로 고정된다. */
+        /* Prefault: the OOB loop (apply_pwm -> s_update_*_waveform) reads and
+         * writes these arrays on every waveform rebuild. malloc does not touch
+         * the pages, so the first OOB access could take a demand-paging fault
+         * (EXDEMOTE). Committing them here (in-band) with memset lets
+         * mlockall(MCL_FUTURE) pin them. */
         memset(w->clr_spots, 0, sizeof(int) * w->spot_num);
         memset(w->set_spots, 0, sizeof(int) * w->spot_num);
     }
@@ -634,8 +635,8 @@ int init_pwm_module(void)
     if (s_initialized) return 0;
 
     if (!pibase_has_dmabuf()) {
-        fprintf(stderr, "pwm: init_pilib(PIBASE_INIT_DMABUF) 가 필요합니다 "
-                        "(DMA 파형 버퍼 미매핑)\n");
+        fprintf(stderr, "pwm: init_pilib(PIBASE_INIT_DMABUF) is required "
+                        "(DMA waveform buffer not mapped)\n");
         return -1;
     }
 

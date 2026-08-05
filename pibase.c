@@ -267,8 +267,8 @@ int init_pilib(uint32_t flags)
         s_initialized = true;
     }
 
-    /* 레지스터만으로 먼저 초기화된 뒤에 DMA 버퍼가 필요해질 수 있다
-     * (예: i2c1 을 띄운 프로세스가 나중에 pwm 을 추가). 그때 추가 매핑한다. */
+    /* A process may start with registers only and need the DMA buffer later
+     * (e.g. it brought up i2c1 first and now adds pwm). Map it on demand. */
     if ((flags & PIBASE_INIT_DMABUF) && !s_dma_buf) {
         if (s_init_dmabuf() < 0) return -1;
     }

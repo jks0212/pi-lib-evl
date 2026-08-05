@@ -1,7 +1,7 @@
 /*
  * MIT License
  *
- * Copyright (c) 2025 ksjo
+ * Copyright (c) 2026 ksjo
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -26,20 +26,20 @@
 
 static volatile uint32_t *s_aux_reg = NULL;
 static uint32_t           s_aux_clk_hz = 0;
-static int                s_active_slot = -1;   /* 직전 전송이 실제로 프로그램해둔 디바이스 (-1=미상) */
-static int                s_selected_slot = -1; /* CS를 유지한 분할 전송 중인 디바이스 */
+static int                s_active_slot = -1;   /* device the last transfer actually programmed (-1 = unknown) */
+static int                s_selected_slot = -1; /* device in a split transfer holding CS low */
 
 typedef struct {
     bool     used;
     int      cs_gpio;
-    uint32_t cntl0_base;   /* ENABLE|MSBF_OUT|mode 비트 — speed 만 매 전송 전 OR */
+    uint32_t cntl0_base;   /* ENABLE|MSBF_OUT|mode bits; only speed is OR'd per transfer */
     uint32_t cntl1;
-    uint32_t speed_field;  /* CNTL0_SPEED_MASK 에 들어갈 값 (이미 shift 적용됨) */
+    uint32_t speed_field;  /* value for CNTL0_SPEED_MASK, already shifted */
 } spi1_dev_t;
 
 static spi1_dev_t s_dev[SPI1_MAX_DEVICES];
 
-/* GPIO19/20/21 을 ALT4(SPI1 MISO/MOSI/SCLK) 로 전환. CS 핀은 여기서 안 건드림. */
+/* Switch GPIO19/20/21 to ALT4 (SPI1 MISO/MOSI/SCLK). CS pins untouched. */
 static void s_spi1_gpio_init(void)
 {
     pibase_gpio_set_alt(19, 3 /* ALT4 */);
@@ -62,14 +62,14 @@ int spi1_init(uint32_t aux_clk_hz)
     for (int i = 0; i < SPI1_MAX_DEVICES; i++)
         s_dev[i].used = false;
 
-    /* 이 채널("SPI1") 활성화 — bit1. 다른 AUX 서브블록(mini-UART bit0, "SPI2" bit2)
-     * 은 건드리지 않도록 read-modify-write. */
+    /* Enable this channel ("SPI1") via bit1, read-modify-write so the other
+     * AUX sub-blocks (mini-UART bit0, "SPI2" bit2) are left alone. */
     s_aux_reg[AUX_ENABLES] |= AUX_ENABLES_SPI1;
 
     s_spi1_gpio_init();
 
-    /* CNTL0/1 초기값 — 디바이스별 값은 spi1_transfer 가 매번 다시 씀. 여기선
-     * FIFO 클리어 + 비활성 상태로 안전하게 시작. */
+    /* Initial CNTL0/1 values; per-device values are rewritten by
+     * spi1_transfer. Start safely with the FIFO cleared and disabled. */
     s_aux_reg[AUX_SPI1_CNTL0] = CNTL0_CLEARFIFO;
     s_aux_reg[AUX_SPI1_CNTL1] = 0;
 
@@ -88,7 +88,7 @@ int spi1_add_device(const Spi1DevCfg *cfg)
     if (slot < 0)
         return -1;
 
-    /* CS 핀 = plain GPIO 출력, 기본 비선택(high). ALT4 아님 — 소프트웨어가 직접 제어. */
+    /* CS pin = plain GPIO output, deselected (high) by default. Not ALT4 - it is driven in software. */
     pibase_gpio_set_mode_output(cfg->cs_gpio);
     pibase_gpio_set(cfg->cs_gpio);
 
@@ -98,12 +98,12 @@ int spi1_add_device(const Spi1DevCfg *cfg)
         speed_field = (div > 0) ? (div - 1) : 0;
     }
     if (speed_field > 0xFFFu)
-        speed_field = 0xFFFu;   /* CNTL0_SPEED 는 12비트 폭 — 상한 클램프 */
+        speed_field = 0xFFFu;   /* CNTL0_SPEED is 12 bits wide, so clamp */
 
-    /* VAR_WIDTH 모드 사용 — Linux drivers/spi/spi-bcm2835aux.c 가 실제로 쓰는
-     * 유일한 경로(고정폭/SHIFTLEN 모드는 커널도 안 씀, 검증되지 않아 회피).
-     * 바이트 수(길이)는 CNTL0 가 아니라 매 IO 레지스터 write 에 실어 보낸다
-     * (spi1_transfer 참조). */
+    /* Use VAR_WIDTH mode, the only path Linux drivers/spi/spi-bcm2835aux.c
+     * actually takes; the fixed-width/SHIFTLEN mode is unused by the kernel
+     * too and is avoided as unverified. The byte count travels with each IO
+     * register write rather than in CNTL0 (see spi1_transfer). */
     uint32_t cntl0 = CNTL0_ENABLE | CNTL0_VAR_WIDTH | CNTL0_MSBF_OUT;
     /*
      * mode 3: SCLK idles high and MISO is sampled on the rising edge.
@@ -132,18 +132,19 @@ int spi1_begin(int slot)
 
     spi1_dev_t *d = &s_dev[slot];
 
-    /* mode+speed(CNTL0/1) 재프로그램은 직전 호출과 다른 디바이스로 바뀌었을
-     * 때만 한다 — 매 전송마다 재설정하면 호출당 고정 오버헤드가 붙는다.
-     * CLEARFIFO 는 에러 복구용이지 정상 전송마다 필요한 것이 아니다(Linux
-     * 드라이버도 매 메시지가 아니라 prepare_message 1회에서만 처리). */
+    /* Reprogram mode+speed (CNTL0/1) only when the device changed since the
+     * previous call; doing it every transfer adds a fixed per-call overhead.
+     * CLEARFIFO is for error recovery, not something a normal transfer needs
+     * (the Linux driver also does it once in prepare_message, not per
+     * message). */
     if (s_active_slot != slot) {
         s_aux_reg[AUX_SPI1_CNTL0] = d->cntl0_base | d->speed_field | CNTL0_CLEARFIFO;
         s_aux_reg[AUX_SPI1_CNTL1] = d->cntl1;
-        s_aux_reg[AUX_SPI1_CNTL0] = d->cntl0_base | d->speed_field;   /* CLEARFIFO 해제 */
+        s_aux_reg[AUX_SPI1_CNTL0] = d->cntl0_base | d->speed_field;   /* drop CLEARFIFO */
         s_active_slot = slot;
     }
 
-    pibase_gpio_clear(d->cs_gpio);   /* CS 선택(active low) */
+    pibase_gpio_clear(d->cs_gpio);   /* select CS (active low) */
     s_selected_slot = slot;
     return 0;
 }
@@ -154,12 +155,13 @@ int spi1_transfer_selected(int slot, const uint8_t *tx, uint8_t *rx, int len)
         !s_aux_reg || s_selected_slot != slot || len < 0)
         return -1;
 
-    /* VAR_WIDTH 레지스터는 최대 3바이트/전송을 한 번의 IO write 로 묶을 수 있다
-     * (bits[31:24]=길이(비트수) bits[23:0]=최대 3바이트, MSB-first) — Linux
-     * bcm2835aux_wr_fifo 가 실제로 하는 배칭과 동일. 1바이트씩 레지스터
-     * write+busy폴링+read 를 반복하던 예전 버전은 MMIO 왕복 횟수가 3배 많아
-     * 클럭을 올려도 안 줄던 고정 오버헤드의 정체였다 — 청크 크기를 3으로 올려
-     * 그 왕복 횟수 자체를 줄인다. */
+    /* The VAR_WIDTH register can batch up to 3 bytes per transfer into a
+     * single IO write (bits[31:24] = length in bits, bits[23:0] = up to 3
+     * bytes, MSB first) - the same batching Linux bcm2835aux_wr_fifo performs.
+     * The earlier version looped register write + busy poll + read one byte at
+     * a time, tripling the MMIO round trips; that was the fixed overhead that
+     * would not shrink when the clock was raised. Using a chunk size of 3 cuts
+     * the number of round trips itself. */
     for (int i = 0; i < len; ) {
         int chunk = len - i;
         if (chunk > 3) chunk = 3;
@@ -172,16 +174,17 @@ int spi1_transfer_selected(int slot, const uint8_t *tx, uint8_t *rx, int len)
         s_aux_reg[AUX_SPI1_IO] = data;
         while (s_aux_reg[AUX_SPI1_STAT] & STAT_BUSY) { /* spin */ }
 
-        /* IO 레지스터 read 는 항상 실행한다(수신 FIFO/래치를 비우는 역할까지
-         * 겸함) — rx==NULL 이어도 읽어야 한다. 이전 버전의 실제 버그: 이 read
-         * 자체를 "if (rx)" 안에 넣어서 rx=NULL 로 호출되는 reg_write_buf()(초기화
-         * 중 RX_ADDR_P1/TX_ADDR 설정에 사용)/preload_ack()/announce_channel() 에서
-         * read 가 통째로 스킵됐고, 그게 다음 청크·다음 전송에 안 좋은 상태를
-         * 남겨 재현된 "초기화 실패"의 원인이었다. */
+        /* Always perform the IO register read; it also drains the receive
+         * FIFO/latch, so it must happen even when rx == NULL. A real bug in an
+         * earlier version put this read inside "if (rx)", which skipped it
+         * entirely for callers passing rx = NULL. That left bad state for the
+         * next chunk and the next transfer, and was the cause of the
+         * reproducible "init failed" reports. */
         uint32_t din = s_aux_reg[AUX_SPI1_IO];
         if (rx) {
-            /* 수신 바이트는 청크 크기에 따라 다른 위치에서 나온다(count=1/2/3
-             * read 규약, bcm2835aux_rd_fifo 참조) — fallthrough 없이 그대로 대응. */
+            /* Received bytes land at different positions depending on the
+             * chunk size (the count=1/2/3 read convention; see
+             * bcm2835aux_rd_fifo), so handle each case without fallthrough. */
             switch (chunk) {
             case 3: rx[i + 0] = (uint8_t)(din >> 16);
                     rx[i + 1] = (uint8_t)(din >> 8);
@@ -206,7 +209,7 @@ int spi1_end(int slot)
         !s_aux_reg || s_selected_slot != slot)
         return -1;
 
-    pibase_gpio_set(s_dev[slot].cs_gpio);     /* CS 해제 */
+    pibase_gpio_set(s_dev[slot].cs_gpio);     /* release CS */
     s_selected_slot = -1;
     return 0;
 }

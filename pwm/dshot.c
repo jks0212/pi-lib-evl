@@ -29,22 +29,22 @@
 #include "dshot.h"
 
 #define DSHOT_BITS        16
-#define EV_PER_FRAME      (DSHOT_BITS * 3)          /* 48: 비트마다 SET/CLR0/CLR1 */
-#define CB_PER_FRAME      (EV_PER_FRAME * 2 + 1)    /* 이벤트당 gpio+delay, +idle */
-#define IDLE_CB_IDX       (EV_PER_FRAME * 2)        /* 프레임 꼬리 idle CB 인덱스 */
+#define EV_PER_FRAME      (DSHOT_BITS * 3)          /* 48: SET/CLR0/CLR1 per bit */
+#define CB_PER_FRAME      (EV_PER_FRAME * 2 + 1)    /* gpio+delay per event, plus idle */
+#define IDLE_CB_IDX       (EV_PER_FRAME * 2)        /* index of the frame's trailing idle CB */
 
-/* 트리플 버퍼 — pwm.c(BUF_0/1/2)와 동일한 이유로 3개가 필요하다:
- * DMA 는 CB 를 로드하는 순간 next_cb 를 내부에 래치하므로, idle CB 실행 중에
- * 스플라이스가 떨어지면 구 프레임을 1회 더 재생하고 체인을 1노드 늦게 따라온다.
- * 매 사이클 send 시 DMA 가 (tail-1) 버퍼를 아직 읽고 있을 수 있어, 빌드 대상
- * (tail+1)은 세 번째 버퍼여야 충돌이 없다. */
+/* Triple buffered for the same reason as pwm.c (BUF_0/1/2): DMA latches
+ * next_cb internally the moment it loads a CB, so a splice landing while the
+ * idle CB runs replays the old frame once and follows the chain one node late.
+ * When send runs every cycle DMA may still be reading the (tail-1) buffer, so
+ * the build target (tail+1) has to be a third buffer to avoid a collision. */
 #define DSHOT_NBUF        3
 
 typedef struct {
-    DMA_CB   cb[CB_PER_FRAME];              /* [0] 32-정렬 */
-    uint32_t dummy;                         /* delay src (임의값) */
-    uint32_t gpio_val[EV_PER_FRAME];        /* 이벤트별 GPIO 마스크 */
-} __attribute__((aligned(32))) DshotDmaBuf; /* 배열 원소도 32-정렬 유지 */
+    DMA_CB   cb[CB_PER_FRAME];              /* [0] is 32-byte aligned */
+    uint32_t dummy;                         /* delay src (value is irrelevant) */
+    uint32_t gpio_val[EV_PER_FRAME];        /* GPIO mask per event */
+} __attribute__((aligned(32))) DshotDmaBuf; /* keeps array elements 32-byte aligned */
 
 static bool     s_initialized = false;
 static int      s_count       = 0;
@@ -54,12 +54,12 @@ static uint32_t s_all_mask   = 0;
 
 static volatile uint32_t *s_pwm_reg   = NULL;
 static volatile uint32_t *s_clock_reg = NULL;
-static DshotDmaBuf       *s_bufs      = NULL;   /* [DSHOT_NBUF] (PWM 영역) */
-static int      s_tail    = 0;       /* 체인 꼬리 = 마지막으로 빌드된 버퍼 */
+static DshotDmaBuf       *s_bufs      = NULL;   /* [DSHOT_NBUF] in the PWM region */
+static int      s_tail    = 0;       /* chain tail = last buffer built */
 static bool     s_running = false;
-static uint32_t s_stall_recover = 0; /* DMA 스톨 복구 횟수 (관측용) */
+static uint32_t s_stall_recover = 0; /* DMA stall recoveries, for observation */
 
-/* 속도별 1µs 그리드 근사 (µs) */
+/* per-speed 1 us grid approximation (us) */
 typedef struct {
     int         bit_us, t0h_us, t1h_us;
     int         kbit;
@@ -67,16 +67,16 @@ typedef struct {
 } DshotSpec;
 
 static const DshotSpec SPECS[DSHOT_SPEED_COUNT] = {
-    [DSHOT_SPEED_150] = { 6, 2, 4, 167, "DShot150" },  /* ★검증·권장 */
-    [DSHOT_SPEED_300] = { 3, 1, 2, 333, "DShot300" },  /* ⚠실험 전용: 간헐 지터 */
+    [DSHOT_SPEED_150] = { 6, 2, 4, 167, "DShot150" },  /* verified, recommended */
+    [DSHOT_SPEED_300] = { 3, 1, 2, 333, "DShot300" },  /* experimental: intermittent jitter */
 };
 
-static DshotSpec s_spec;                /* 선택된 속도 사양 */
+static DshotSpec s_spec;                /* the selected speed spec */
 static int       s_frame_high_us = 0;   /* 16×bit_us */
 static int       s_idle_us       = 0;   /* period - frame_high */
 
-/* 프레임 = frame_high + idle 로 프레임레이트 맞춤. 재전송 주파수는 init 의
- * frame_hz 인자(출처: esc_protocols.c PROTO_TABLE.freq_hz)로 결정된다. */
+/* A frame is frame_high + idle so the frame rate works out. The retransmit
+ * rate comes from init's frame_hz (sourced from PROTO_TABLE.freq_hz). */
 static int       s_frame_hz  = 0;
 static int       s_period_us = 0;       /* 1e6 / s_frame_hz */
 
@@ -103,7 +103,7 @@ static void s_start_pwm_pacer(void)
     usleep(10);
     s_clock_reg[REG_IDX(CM_PWMCTL)] = CM_PASSWORD | 6 | (1 << 4);   /* PLLD, ENAB */
     usleep(10);
-    s_pwm_reg[REG_IDX(PWM_RNG1)] = 1;                               /* 1워드=1µs */
+    s_pwm_reg[REG_IDX(PWM_RNG1)] = 1;                               /* one word = 1 us */
     usleep(10);
     s_pwm_reg[REG_IDX(PWM_DMAC)] = PWM_DMAC_ENAB | PWM_DMAC_THRSHLD;
     usleep(10);
@@ -117,11 +117,12 @@ static volatile uint32_t *s_dma_ch(void)
            ((uint8_t *)pibase_get_dma_reg() + DMA_CHAN * DMA_CHAN_STRIDE);
 }
 
-/* PWM FIFO clear + 재-ENAB. 클럭은 init 에서 이미 구동(BUSY). 이전 언더런
- * (GAPO) 으로 채널이 전송 정지에 고착되면 FIFO 를 비우고 재시작해야 복구된다.
- * 최초 시동 + 스톨 복구 전용(핫패스 아님). 스톨 복구는 OOB 컨텍스트에서 불릴
- * 수 있으므로 세틀 지연은 usleep(in-band syscall→SYSDEMOTE 강등)이 아니라
- * pibase_busy_wait_ns 를 쓴다. */
+/* Clear the PWM FIFO and re-enable. The clock already runs from init (BUSY).
+ * If a previous underrun (GAPO) wedged the channel into a stopped state, only
+ * draining the FIFO and restarting recovers it. First start and stall recovery
+ * only, never the hot path. Stall recovery can be reached from OOB context, so
+ * the settle delay uses pibase_busy_wait_ns rather than usleep (an in-band
+ * syscall, which would force a SYSDEMOTE). */
 static void s_pwm_kick(void)
 {
     s_pwm_reg[REG_IDX(PWM_CTL)]  = 0;              /* stop */
@@ -134,10 +135,11 @@ static void s_pwm_kick(void)
     pibase_busy_wait_ns(10000);
 }
 
-/* pwm 의 검증된 시작 시퀀스: END clear → DEBUG 에러비트 clear → ACTIVE.
- * pibase_dma_start_ch(=CB_AD, CS=ACTIVE|END 한 번) 는 잔류 에러비트를 안 지워
- * 이전 언더런 에러가 남으면 DMA 가 즉시 정지 → 신호 부재.
- * s_pwm_kick 과 마찬가지로 최초 시동 + 스톨 복구 전용, OOB-safe 세틀. */
+/* The start sequence proven in pwm: clear END, clear the DEBUG error bits,
+ * then set ACTIVE. pibase_dma_start_ch (CB_AD plus one CS=ACTIVE|END write)
+ * leaves stale error bits, so a leftover underrun error stops DMA immediately
+ * and no signal appears. Like s_pwm_kick this is first start and stall
+ * recovery only, with an OOB-safe settle. */
 static void s_start_dma_seq(const DshotDmaBuf *b)
 {
     volatile uint32_t *c = s_dma_ch();
@@ -152,9 +154,10 @@ static void s_start_dma_seq(const DshotDmaBuf *b)
 }
 
 /* =========================================================================
- * 프레임 CB 체인 빌드 — 이벤트 그리드를 GPIO CB + delay CB 로.
- * b 는 DMA 가 현재 읽고 있지 않은 버퍼여야 한다(트리플 버퍼 순환이 보장).
- * 완성된 체인은 자기 idle → 자기 cb[0] 으로 self-loop 한다.
+ * Build a frame's CB chain, turning the event grid into GPIO CBs plus delay
+ * CBs. b must be a buffer DMA is not currently reading (the triple-buffer
+ * rotation guarantees that). The finished chain self-loops from its own idle
+ * CB back to its own cb[0].
  * ========================================================================= */
 static void s_build(DshotDmaBuf *b, const uint16_t *values)
 {
@@ -162,7 +165,7 @@ static void s_build(DshotDmaBuf *b, const uint16_t *values)
     for (int m = 0; m < s_count; m++)
         frame[m] = build_frame(values[m]);
 
-    /* 이벤트별 GPIO 마스크: 비트 i → SET(all), CLR0(0핀), CLR1(1핀) */
+    /* GPIO mask per event: bit i -> SET(all), CLR0(pins sending 0), CLR1(1) */
     for (int i = 0; i < DSHOT_BITS; i++) {
         uint32_t clr0 = 0, clr1 = 0;
         uint16_t bitsel = (uint16_t)(1u << (15 - i));   /* MSB first */
@@ -175,13 +178,13 @@ static void s_build(DshotDmaBuf *b, const uint16_t *values)
         b->gpio_val[i * 3 + 2] = clr1;         /* CLR1 at iT+T1H  */
     }
 
-    /* 이벤트 e: gpio_cb(mask→GPSET0/GPCLR0) + delay_cb(간격 µs).
-     * SET→CLR0=T0H, CLR0→CLR1=T1H-T0H, CLR1→다음SET=T-T1H.
-     * 150(6/2/4)이면 세 간격 모두 2µs, 300(3/1/2)이면 모두 1µs 로 균일. */
+    /* Event e: gpio_cb(mask -> GPSET0/GPCLR0) + delay_cb(gap in us).
+     * SET->CLR0 = T0H, CLR0->CLR1 = T1H-T0H, CLR1->next SET = T-T1H.
+     * For 150 (6/2/4) all three gaps are 2 us; for 300 (3/1/2) all are 1 us. */
     const int seg_us[3] = {
         s_spec.t0h_us,                     /* SET  → CLR0 */
         s_spec.t1h_us - s_spec.t0h_us,     /* CLR0 → CLR1 */
-        s_spec.bit_us - s_spec.t1h_us,     /* CLR1 → 다음 SET */
+        s_spec.bit_us - s_spec.t1h_us,     /* CLR1 -> next SET */
     };
 
     for (int e = 0; e < EV_PER_FRAME; e++) {
@@ -201,7 +204,7 @@ static void s_build(DshotDmaBuf *b, const uint16_t *values)
         delay_cb->ti       = PWM_TI;
         delay_cb->srce_ad  = pibase_convert_to_bus_addr(&b->dummy);
         delay_cb->dest_ad  = BUS_FIF1;
-        delay_cb->txfr_len = 4u * (uint32_t)seg_us[slot];   /* µs → 워드×4 */
+        delay_cb->txfr_len = 4u * (uint32_t)seg_us[slot];   /* us -> words * 4 */
         delay_cb->stride   = 0;
         delay_cb->debug    = 0;
         delay_cb->unused   = 0;
@@ -212,16 +215,16 @@ static void s_build(DshotDmaBuf *b, const uint16_t *values)
             delay_cb->next_cb = pibase_convert_to_bus_addr(&b->cb[IDLE_CB_IDX]);  /* idle */
     }
 
-    /* idle CB: 프레임 끝 → idle µs 지연 → 프레임 시작(self-loop).
-     * 다음 send 가 이 next_cb 를 새 버퍼로 스플라이스할 때까지 같은 프레임을
-     * 자율 반복한다. */
+    /* idle CB: frame end -> idle us delay -> frame start (self-loop). The
+     * same frame repeats on its own until the next send splices this next_cb
+     * over to a new buffer. */
     DMA_CB *idle = &b->cb[IDLE_CB_IDX];
     idle->ti       = PWM_TI;
     idle->srce_ad  = pibase_convert_to_bus_addr(&b->dummy);
     idle->dest_ad  = BUS_FIF1;
     idle->txfr_len = 4u * (uint32_t)s_idle_us;
     idle->stride   = 0;
-    idle->next_cb  = pibase_convert_to_bus_addr(&b->cb[0]);   /* 루프 */
+    idle->next_cb  = pibase_convert_to_bus_addr(&b->cb[0]);   /* loop */
     idle->debug    = 0;
     idle->unused   = 0;
     __sync_synchronize();
@@ -252,15 +255,16 @@ int dshot_init(const int *gpios, int count, DshotSpeed speed, int frame_hz)
     s_idle_us       = s_period_us - s_frame_high_us;
     if (s_idle_us < DSHOT_MIN_IDLE_US) {
         fprintf(stderr, "dshot_init: idle %dµs < min %dµs (frame %dµs, period %dµs)"
-                " — frame_hz %d 과속\n",
+                " - frame_hz %d is too fast\n",
                 s_idle_us, DSHOT_MIN_IDLE_US, s_frame_high_us, s_period_us,
                 frame_hz);
         return -1;
     }
-    /* 파형은 GPSET0/GPCLR0 로만 나가므로 bank0(GPIO 0~31)까지다. pwm 과 동일한
-     * 제약이며, 32 이상은 1u<<32 가 0 이 되어 마스크를 만들 수 없다.
-     * 40핀 헤더에는 27 까지만 노출되지만 그건 보드 사양이지 이 드라이버의
-     * 제약이 아니다 — Compute Module 등에서는 28~31 도 쓸 수 있다. */
+    /* Waveforms leave through GPSET0/GPCLR0 only, so bank0 (GPIO 0-31) is the
+     * bound - the same constraint pwm has. From 32 up, 1u<<32 evaluates to 0
+     * and no mask can be formed. The 40-pin header only exposes up to 27, but
+     * that is a board fact rather than a driver limit; boards such as the
+     * Compute Module can use 28-31 as well. */
     for (int i = 0; i < count; i++) {
         if (gpios[i] < 1 || gpios[i] > 31) {
             fprintf(stderr, "dshot_init: GPIO %d out of bank0 range (1-31)\n",
@@ -279,7 +283,7 @@ int dshot_init(const int *gpios, int count, DshotSpeed speed, int frame_hz)
         return -1;
     }
 
-    s_bufs = (DshotDmaBuf *)pibase_get_pwm_buf();   /* 페이지 정렬 → 32-정렬 충족 */
+    s_bufs = (DshotDmaBuf *)pibase_get_pwm_buf();   /* page aligned, so 32-byte alignment holds */
     memset(s_bufs, 0, sizeof(DshotDmaBuf) * DSHOT_NBUF);
     s_tail = 0;
 
@@ -299,7 +303,7 @@ int dshot_init(const int *gpios, int count, DshotSpeed speed, int frame_hz)
 
     s_initialized = true;
 
-    /* 워밍업: value 0 프레임 1회 */
+    /* warm-up: one value-0 frame */
     uint16_t z[DSHOT_MAX_MOTORS] = { 0 };
     dshot_send(z);
 
@@ -318,29 +322,31 @@ int dshot_send(const uint16_t *values)
     if (!s_running) {
         s_build(&s_bufs[0], values);
         s_tail = 0;
-        s_pwm_kick();                    /* FIFO clear + PWM 시작 */
+        s_pwm_kick();                    /* FIFO clear + PWM start */
         s_start_dma_seq(&s_bufs[0]);     /* DMA active */
         s_running = true;
         return 0;
     }
 
-    /* --- 핫패스: 무정지 스플라이스 (pwm.c 방식, OOB-safe) ---
-     * DMA 를 멈추지 않는다. 새 프레임 체인을 유휴 버퍼에 빌드한 뒤, 현재
-     * 꼬리 버퍼의 idle CB next_cb 만 새 체인으로 돌린다. DMA 는 진행 중인
-     * 프레임을 끝내고(idle CB 를 이미 래치했다면 한 번 더 재생하고) 새
-     * 체인으로 넘어간다 → 반영 지연 최대 ~2 프레임(1ms), 정지/재시작·세틀
-     * 대기·GAPO 복구가 전부 불필요해져 syscall 0회·수 µs 에 끝난다. */
+    /* --- hot path: splice without stopping (pwm.c style, OOB-safe) ---
+     * DMA keeps running. Build the new frame chain in the idle buffer, then
+     * point only the current tail buffer's idle-CB next_cb at it. DMA finishes
+     * the frame in flight (replaying once more if it already latched the idle
+     * CB) and moves to the new chain, so the change lands within ~2 frames
+     * (about 1 ms) while stop/restart, settle waits and GAPO recovery all
+     * disappear - no syscalls and a few us. */
     int next = (s_tail + 1) % DSHOT_NBUF;
-    s_build(&s_bufs[next], values);      /* 끝에 __sync_synchronize() 포함 */
+    s_build(&s_bufs[next], values);      /* ends with __sync_synchronize() */
 
     s_bufs[s_tail].cb[IDLE_CB_IDX].next_cb =
-        pibase_convert_to_bus_addr(&s_bufs[next].cb[0]);   /* 스플라이스 */
+        pibase_convert_to_bus_addr(&s_bufs[next].cb[0]);   /* splice */
     __sync_synchronize();
     s_tail = next;
 
-    /* --- 스톨 안전망 --- 정상 경로에선 DMA 가 영원히 돌아 ACTIVE 가 유지된다.
-     * (구 설계의 매프레임 kick 이 갖던 자가복구 성질을 희귀 경로로 보존.
-     *  kick/start 는 busy-wait 세틀이라 OOB 에서도 안전, ~80µs 소요) */
+    /* --- stall safety net --- on the normal path DMA runs forever and stays
+     * ACTIVE. This keeps the self-healing property the old per-frame kick had,
+     * but only on a rare path. kick/start settle with busy-wait, so they stay
+     * OOB-safe and cost about 80 us. */
     if (!pibase_dma_active_ch(DMA_CHAN)) {
         s_stall_recover++;
         s_pwm_kick();
@@ -355,14 +361,15 @@ void dshot_exit(void)
 
     uint16_t z[DSHOT_MAX_MOTORS] = { 0 };
     dshot_send(z);
-    /* 스플라이스 반영 지연(최대 ~2프레임: idle 래치 재생 + 전환) + 0-프레임
-     * 1회 방출을 덮도록 3주기 대기. (in-band 종료 경로라 usleep 무방) */
+    /* Wait three periods to cover the splice latency (up to ~2 frames: idle
+     * latch replay plus the switch) and the single 0-frame emission. This is
+     * the in-band shutdown path, so usleep is fine. */
     usleep(3 * s_period_us);
 
     pibase_dma_reset_ch(DMA_CHAN);
     s_pwm_reg[REG_IDX(PWM_CTL)] = 0;
     usleep(10);
-    pibase_gpio_clear_mask(s_all_mask);   /* 전 핀 low */
+    pibase_gpio_clear_mask(s_all_mask);   /* drive every pin low */
 
     if (s_pwm_reg)   { munmap((void *)s_pwm_reg,   PAGE_SIZE); s_pwm_reg   = NULL; }
     if (s_clock_reg) { munmap((void *)s_clock_reg, PAGE_SIZE); s_clock_reg = NULL; }
@@ -414,7 +421,7 @@ void dshot_dump(void)
             int g = s_gpios[i];
             printf(" GPIO%d=%u", g, (gpio[g / 10] >> ((g % 10) * 3)) & 7);
         }
-        printf("  (1=output 정상)\n");
+        printf("  (1 = output, as expected)\n");
     }
     printf("--------------------------\n");
 }

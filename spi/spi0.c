@@ -47,7 +47,7 @@ static void s_spi_hw_init(int clk_div)
     s_spi0_gpio_init();
     s_spi_reg[SPI_CS_REG] = SPI_CS_CLEAR_TX | SPI_CS_CLEAR_RX;
     s_spi_reg[SPI_CLK]    = (uint32_t)clk_div;
-    s_spi_reg[SPI_DLEN]   = 0;   /* 이전 실행이 남긴 DLEN 초기화 */
+    s_spi_reg[SPI_DLEN]   = 0;   /* clear any DLEN left by a previous run */
     s_spi_reg[SPI_CS_REG] = SPI_CS_CS0;
 }
 
@@ -62,8 +62,8 @@ int init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx)
     if (s_initialized) return 0;
 
     if (!pibase_has_dmabuf()) {
-        fprintf(stderr, "spi0: init_pilib(PIBASE_INIT_DMABUF) 가 필요합니다 "
-                        "(DMA CB/페이로드 버퍼 미매핑)\n");
+        fprintf(stderr, "spi0: init_pilib(PIBASE_INIT_DMABUF) is required "
+                        "(DMA CB/payload buffer not mapped)\n");
         return -1;
     }
 
@@ -88,9 +88,10 @@ int init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx)
 
 void spi_set_clkdiv(int clk_div)
 {
-    /* 런타임 SPI 클럭 분주 변경. 전송 사이에 호출. SPI freq = core_clk / clk_div.
-     * config 레지스터 접근과 대량 데이터 읽기의 클럭 한계가 다른 디바이스에서,
-     * config 구간만 느리게 전환할 때 사용한다. */
+    /* Change the SPI clock divider at runtime, between transfers.
+     * SPI freq = core_clk / clk_div. Useful on devices whose config-register
+     * access and bulk reads have different clock limits, to slow only the
+     * config phase. */
     if (!s_initialized) return;
     s_spi_reg[SPI_CLK] = (uint32_t)clk_div;
 }
@@ -115,12 +116,13 @@ int spi_poll_xfer(const uint8_t *tx, uint8_t *rx, size_t len)
 {
     if (!s_initialized || !tx || len == 0) return -1;
 
-    /* BCM SPI 의 DLEN 레지스터는 DMA 전용이지만, 이전 DMA 전송이 DLEN=N 을
-     * 남긴 채 종료되면 poll 모드에서도 CS 가 N 바이트 동안 유지돼 TX FIFO 가
-     * 비어도 0x00 이 추가 전송된다. auto-increment 를 쓰는 디바이스에서 인접
-     * 레지스터가 0x00 으로 오염되는 것을 막는다.
-     * DLEN=0 은 TA 세팅 직전에 써야 하며, CLEAR_TX|CLEAR_RX|TA 는 원자적으로
-     * 한 번에 써야 BCM2835 SPI 하드웨어가 올바르게 동작한다. */
+    /* The BCM SPI DLEN register is meant for DMA, but if a previous DMA
+     * transfer ended leaving DLEN=N, poll mode also holds CS for N bytes and
+     * keeps shifting 0x00 even once the TX FIFO is empty. Clearing it prevents
+     * neighbouring registers being corrupted with 0x00 on devices that use
+     * auto-increment. DLEN=0 must be written immediately before setting TA,
+     * and CLEAR_TX|CLEAR_RX|TA must go out in one atomic write for the BCM2835
+     * SPI hardware to behave. */
     s_spi_reg[SPI_DLEN]   = 0;
     s_spi_reg[SPI_CS_REG] = SPI_CS_CS0 | SPI_CS_CLEAR_TX |
                              SPI_CS_CLEAR_RX | SPI_CS_TA;
@@ -190,7 +192,7 @@ int spi_dma_xfer(const uint8_t *tx, uint8_t *rx, uint32_t n)
     rcb->stride   = 0;
     rcb->next_cb  = 0;
 
-    /* RX 를 TX 보다 먼저 — 첫 바이트가 도착하기 전에 준비돼 있어야 한다. */
+    /* RX before TX: it must be armed before the first byte arrives. */
     pibase_dma_reset_ch(s_dma_ch_rx);
     pibase_dma_reset_ch(s_dma_ch_tx);
     pibase_dma_start_ch(s_dma_ch_rx, pibase_convert_to_bus_addr(rcb));
@@ -263,7 +265,7 @@ int spi_dma_start_ex(const uint8_t *tx, uint32_t n, bool reset_channels)
     return 0;
 }
 
-/* 0(완료, rx 에 복사됨) / -1(DMA 에러) / -2(진행 중 — 나중에 재호출). */
+/* 0 (done, copied into rx) / -1 (DMA error) / -2 (still running, retry). */
 int spi_dma_collect(uint8_t *rx, uint32_t n)
 {
     if (!s_initialized || !rx || s_dma_xfer_n == 0) return -1;

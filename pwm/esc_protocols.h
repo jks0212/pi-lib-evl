@@ -25,11 +25,11 @@
 /*
  * esc_protocols.h — ESC PWM/OneShot/DShot Protocol Library
  *
- * 두 백엔드를 하나의 per-motor API 로 감싼다. 프로토콜 id 가 백엔드를 고른다.
- *   - Analog  (pwm)  : 값 단위 = 펄스폭 µs
- *   - Digital (dshot): 값 단위 = raw DShot throttle
- *                      (0=stop, 1-47=특수커맨드, 48-2047=throttle)
- * 단위가 다르므로 호출자 UI 는 esc_proto_is_digital() 로 분기한다.
+ * Wraps two backends behind one per-motor API; the protocol id picks one.
+ *   - Analog  (pwm)  : values are pulse widths in us
+ *   - Digital (dshot): values are raw DShot throttle
+ *                      (0=stop, 1-47=special commands, 48-2047=throttle)
+ * The units differ, so callers should branch on esc_proto_is_digital().
  */
 
 #ifndef ESC_PROTOCOLS_H
@@ -47,54 +47,58 @@ typedef enum {
     ESC_PROTO_ONESHOT125 = 4,  /* OneShot125   2000 Hz  ( 125- 250 us) */
     ESC_PROTO_ONESHOT42  = 5,  /* OneShot42    5000 Hz  (  42-  84 us) */
 
-    /* 디지털 DShot — 값 단위가 µs 가 아니라 DShot throttle 이라 min_us/max_us
-     * 필드를 48(최소)/2047(최대)로 재해석한다(필드명은 호환 위해 _us 유지).
-     * value 0 = MOTOR_STOP 이 진짜 정지이고, min(48) 은 아날로그 min_us(무장
-     * idle)에 대응한다. 핀 제약: bank0 GPIO 1-31(pwm 과 동일). */
-    ESC_PROTO_DSHOT150   = 6,  /* 검증·권장 */
-    ESC_PROTO_DSHOT300   = 7,  /* ⚠ 실험 전용 — 간헐 지터, dshot.h 참조 */
+    /* Digital DShot - values are DShot throttle rather than us, so the
+     * min_us/max_us fields are reinterpreted as 48 (min) and 2047 (max); the
+     * field names keep the _us suffix for compatibility. value 0 = MOTOR_STOP
+     * is the real stop, while min (48) corresponds to the analog min_us (armed
+     * idle). Pin limit: bank0 GPIO 1-31, same as pwm. */
+    ESC_PROTO_DSHOT150   = 6,  /* verified, recommended */
+    ESC_PROTO_DSHOT300   = 7,  /* experimental: jitter, see dshot.h */
     ESC_PROTO_COUNT
 } EscProto;
 
 #define MAX_MOTORS  8
 
 /*
- * esc_proto_deinit() 이 teardown 전에 "펄스 없음"(line low) 파형을 유지하는
- * 시간. DMA 파형이 all-low 로 넘어가 모든 핀이 LOW 로 안정된 뒤 채널을 멈춰야,
- * teardown 순간 잘린 펄스가 유휴 모터를 튕기지 않는다. ESC spin-down 이 아니라
- * 파형 몇 주기만 덮으면 되고, 가장 느린 PWM50 이 20ms 주기다.
+ * How long esc_proto_deinit() keeps a "no pulse" (line low) waveform running
+ * before teardown. The channel must stop only after the DMA waveform has moved
+ * to all-low and every pin has settled LOW, otherwise a clipped pulse at
+ * teardown can twitch an idle motor. This only needs to cover a few waveform
+ * periods, not the ESC spin-down; the slowest protocol, PWM50, has a 20 ms
+ * period.
  */
 #define SAFE_END_MILLIS 50
 
 typedef struct EscProtoCtx EscProtoCtx;
 
 /*
- *   gpios[] : GPIO 번호 배열 (1-31)
+ *   gpios[] : array of GPIO numbers (1-31)
  *   count   : 1-MAX_MOTORS
- * 반환 시점의 출력은 백엔드마다 다르다 — Analog 은 min_us(무장 idle)를
- * 내보내고, Digital 은 value 0(MOTOR_STOP) 프레임만 흘린다. Digital 에서
- * 실제 idle throttle 로 올라가는 것은 esc_proto_arm() 이후다. 실패 시 NULL.
+ * The output on return differs per backend: Analog emits min_us (armed idle),
+ * while Digital only streams a value-0 (MOTOR_STOP) frame. Digital reaches the
+ * real idle throttle only after esc_proto_arm(). Returns NULL on failure.
  */
 EscProtoCtx *esc_proto_init(EscProto proto, const int *gpios, int count);
 
-/* NULL 안전. */
+/* NULL-safe. */
 void esc_proto_deinit(EscProtoCtx *ctx);
 
 /*
- * pulse_us 는 [min_us, max_us] 범위여야 한다. Digital(DShot)에 한해 범위 밖
- * 0(MOTOR_STOP)도 허용된다. 변경은 esc_proto_apply() 전까지 버퍼링된다.
- * 반환 0 / -1(미등록 gpio 또는 범위 초과).
+ * pulse_us must lie within [min_us, max_us]. For Digital (DShot) only, the
+ * out-of-range value 0 (MOTOR_STOP) is also accepted. Changes are buffered
+ * until esc_proto_apply(). Returns 0 / -1 (unknown gpio or out of range).
  */
 int esc_proto_set(EscProtoCtx *ctx, int gpio, int pulse_us);
 int esc_proto_set_all(EscProtoCtx *ctx, int pulse_us);
 
-/* 버퍼링된 변경을 하드웨어에 반영 — DMA 파형을 재시작한다. */
+/* Push the buffered changes to hardware, restarting the DMA waveform. */
 int esc_proto_apply(EscProtoCtx *ctx);
 
-/* min_us 로 설정 후 즉시 반영. ESC 전원 인가 뒤 무장 시퀀스 완료용. */
+/* Set every motor to min_us and apply at once, completing the arming
+ * sequence after the ESCs are powered up. */
 int esc_proto_arm(EscProtoCtx *ctx);
 
-/* 0(펄스 없음)으로 즉시 반영. 하드웨어는 유지되므로 완전 종료는 deinit. */
+/* Apply 0 (no pulse) immediately. Hardware stays up; use deinit to finish. */
 int esc_proto_stop(EscProtoCtx *ctx);
 
 int esc_proto_min_us(const EscProtoCtx *ctx);
@@ -104,8 +108,8 @@ int esc_proto_current_us(const EscProtoCtx *ctx, int motor_idx);
 const char *esc_proto_name(EscProto proto);
 int esc_proto_is_digital(const EscProtoCtx *ctx);
 
-/* Digital 은 dshot_dump() 로 위임하고, Analog 은 pwm 에 대응물이 없어 안내만
- * 출력한다. NULL 안전. */
+/* Digital forwards to dshot_dump(); Analog has no pwm equivalent and only
+ * prints a notice. NULL-safe. */
 void esc_proto_dump(const EscProtoCtx *ctx);
 
 #ifdef __cplusplus

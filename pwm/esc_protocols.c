@@ -38,11 +38,13 @@
 /* =========================================================================
  * Internal protocol table
  *
- * digital==0: 아날로그(pwm). min_us/max_us 는 µs 펄스폭, freq_hz 는 PWM 주파수.
- * digital!=0: 디지털(dshot). min_us/max_us 는 DShot throttle 값(48/2047),
- *             freq_hz 는 프레임 반복(재전송) 주파수 — dshot_init 에 그대로
- *             전달된다(단일 출처). dshot_speed 가 백엔드 비트레이트를 고른다.
- *             ⚠ freq_hz ≥ esc_proto_apply 호출률이어야 한다(dshot.h 제약 참조).
+ * digital==0: analog (pwm). min_us/max_us are pulse widths in us and freq_hz
+ *             is the PWM frequency.
+ * digital!=0: digital (dshot). min_us/max_us hold DShot throttle values
+ *             (48/2047) and freq_hz is the frame repeat rate, passed straight
+ *             to dshot_init as the single source. dshot_speed selects the
+ *             backend bitrate. freq_hz must be >= the esc_proto_apply call
+ *             rate; see the constraints in dshot.h.
  * ========================================================================= */
 typedef struct {
     const char  *name;
@@ -60,9 +62,9 @@ static const EscProtoInfo PROTO_TABLE[ESC_PROTO_COUNT] = {
     [ESC_PROTO_PWM400]     = { "Standard PWM 400 Hz  (1000-2000 us)",   400, 1000, 2000, 0, 0 },
     [ESC_PROTO_ONESHOT125] = { "OneShot125   2000 Hz  ( 125- 250 us)", 2000,  125,  250, 0, 0 },
     [ESC_PROTO_ONESHOT42]  = { "OneShot42    5000 Hz  (  42-  84 us)", 5000,   42,   84, 0, 0 },
-    [ESC_PROTO_DSHOT150]   = { "DShot150   (digital, value 48-2047) — 검증·권장",
+    [ESC_PROTO_DSHOT150]   = { "DShot150   (digital, value 48-2047) - verified",
                                 4000, 48, 2047, 1, DSHOT_SPEED_150 },
-    [ESC_PROTO_DSHOT300]   = { "DShot300   (digital, value 48-2047) — ⚠실험전용/간헐지터",
+    [ESC_PROTO_DSHOT300]   = { "DShot300   (digital, value 48-2047) - experimental/jitter",
                                 8000, 48, 2047, 1, DSHOT_SPEED_300 },
 };
 
@@ -125,7 +127,7 @@ EscProtoCtx *esc_proto_init(EscProto proto, const int *gpios, int count)
     }
 
     if (ctx->proto->digital) {
-        /* --- 디지털 (dshot, DMA→GPIO) 백엔드 --- */
+        /* --- digital (dshot, DMA->GPIO) backend --- */
         if (dshot_init(ctx->gpios, count, ctx->proto->dshot_speed,
                        ctx->proto->freq_hz) < 0) {
             fprintf(stderr, "esc_proto_init: dshot_init failed\n");
@@ -133,13 +135,13 @@ EscProtoCtx *esc_proto_init(EscProto proto, const int *gpios, int count)
             free(ctx);
             return NULL;
         }
-        /* dshot_init 이 이미 value-0 워밍업 프레임을 1회 방출한다(핀 low
-         * =MOTOR_STOP idle). 실제 회전은 esc_proto_arm() 이후 esc_proto_apply()
-         * 부터 — 아날로그처럼 min_us 를 여기서 내보내지 않는다. */
+        /* dshot_init already emitted one value-0 warm-up frame (pins low =
+         * MOTOR_STOP idle). Actual rotation starts from esc_proto_apply() after
+         * esc_proto_arm(); unlike analog, min_us is not emitted here. */
         return ctx;
     }
 
-    /* --- 아날로그 (pwm) 백엔드 --- */
+    /* --- analog (pwm) backend --- */
     if (init_pwm_module() < 0) {
         fprintf(stderr, "esc_proto_init: init_pwm_module failed\n");
         exit_pilib();
@@ -171,8 +173,8 @@ void esc_proto_deinit(EscProtoCtx *ctx)
     if (!ctx) return;
 
     if (ctx->proto->digital) {
-        /* DShot: free-running DMA 라 SAFE_END 핸드오프 개념이 없다.
-         * dshot_exit() 가 MOTOR_STOP 프레임 + 전 핀 low 로 마감한다. */
+        /* DShot runs free-running DMA, so there is no SAFE_END handoff to do.
+         * dshot_exit() finishes with a MOTOR_STOP frame and all pins low. */
         dshot_exit();
         exit_pilib();
         free(ctx);
@@ -208,8 +210,9 @@ int esc_proto_set(EscProtoCtx *ctx, int gpio, int pulse_us)
 {
     if (!ctx) return -1;
 
-    /* DShot 은 0(MOTOR_STOP)이 throttle 범위(min_us..max_us) 밖의 별도 유효값
-     * — 정지 명령이라 min_us(48, 최소 회전 throttle)와는 다른 의미다. */
+    /* For DShot, 0 (MOTOR_STOP) is a separate valid value outside the throttle
+     * range (min_us..max_us): it is a stop command, which is not the same as
+     * min_us (48, the lowest spinning throttle). */
     int stop_ok = ctx->proto->digital && pulse_us == 0;
     if (!stop_ok && (pulse_us < ctx->proto->min_us || pulse_us > ctx->proto->max_us)) {
         fprintf(stderr, "esc_proto_set: GPIO %d pulse %d out of range [%d, %d]\n",
@@ -254,8 +257,9 @@ int esc_proto_apply(EscProtoCtx *ctx)
     if (!ctx) return -1;
 
     if (ctx->proto->digital) {
-        /* current_us[] 는 DShot throttle 값(48-2047). 한 프레임을 지금 방출
-         * — DMA 가 이후 자율 반복하므로 값이 바뀔 때만 호출하면 된다. */
+        /* current_us[] holds DShot throttle values (48-2047). Emit one frame
+         * now; DMA repeats it afterwards, so this only needs calling when the
+         * values change. */
         uint16_t vals[MAX_MOTORS];
         for (int i = 0; i < ctx->count; i++)
             vals[i] = (uint16_t)ctx->current_us[i];
@@ -333,5 +337,5 @@ void esc_proto_dump(const EscProtoCtx *ctx)
         dshot_dump();
         return;
     }
-    printf("esc_proto_dump: analog(pwm) 프로토콜은 레지스터 덤프 미지원\n");
+    printf("esc_proto_dump: analog (pwm) has no register dump\n");
 }

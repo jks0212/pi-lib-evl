@@ -145,49 +145,51 @@ typedef struct {
     uint32_t unused;
 } DMA_CB __attribute__((aligned(32)));
 
-/* PHYS_* 매크로가 런타임에 이 값으로 해석된다 — 정의는 pibase.c. */
+/* The PHYS_* macros resolve against this at runtime; defined in pibase.c. */
 extern uint32_t pibase_phys_base_reg;
 extern int      pibase_clock_khz;
 
-/* init_pilib() flags — 필요한 자원만 켠다.
- *   PIBASE_INIT_NONE   : GPIO/DMA 레지스터 맵만. /dev/dma_buffer 를 열지 않아
- *                        dma-buffer 커널 모듈 없이도 동작한다(i2c1, spi1 용).
- *   PIBASE_INIT_DMABUF : 위에 더해 /dev/dma_buffer 를 매핑한다. DMA 로 파형·
- *                        페이로드를 실어 보내는 pwm/dshot, spi0 에 필요하다.
- * 이미 초기화된 뒤에 DMABUF 를 요청하면 그때 추가로 매핑한다(업그레이드). */
+/* init_pilib() flags — bring up only what is needed.
+ *   PIBASE_INIT_NONE   : GPIO/DMA register maps only. /dev/dma_buffer is never
+ *                        opened, so this works without the dma-buffer kernel
+ *                        module (used by i2c1 and spi1).
+ *   PIBASE_INIT_DMABUF : additionally maps /dev/dma_buffer. Required by
+ *                        pwm/dshot and spi0, which push waveforms and payloads
+ *                        through DMA.
+ * Requesting DMABUF after a NONE init maps the buffer at that point. */
 #define PIBASE_INIT_NONE    0u
 #define PIBASE_INIT_DMABUF  (1u << 0)
 
-/* init_pwm_module()/init_spi_module() 보다 먼저 호출해야 한다. 0 / -1. */
+/* Must be called before init_pwm_module()/init_spi_module(). 0 / -1. */
 int  init_pilib(uint32_t flags);
 
-/* DMA 버퍼가 매핑돼 있는지 — DMABUF 없이 초기화됐으면 false. */
+/* Whether the DMA buffer is mapped; false when initialised without DMABUF. */
 bool pibase_has_dmabuf(void);
 
-/* 모든 모듈을 종료한 뒤 호출한다. */
+/* Call after every module has been shut down. */
 void exit_pilib(void);
 
-/* 아래 셋은 PIBASE_INIT_DMABUF 로 초기화된 경우에만 유효하다.
- * 그렇지 않으면 각각 0 / NULL 을 돌려준다. */
+/* The three below are only meaningful after a PIBASE_INIT_DMABUF init;
+ * otherwise they return 0 / NULL respectively. */
 uint32_t pibase_convert_to_bus_addr(void *ptr);
 void *pibase_get_spi_buf(void);
 void *pibase_get_pwm_buf(void);
 volatile uint32_t *pibase_get_dma_reg(void);
 volatile uint32_t *pibase_get_gpio_reg(void);
 
-/* syscall 없이 `ns` 이상 busy-wait 한다(clock_gettime 은 aarch64 vDSO 읽기).
- * EVL OOB 스레드에서 in-band 강등 없이 호출할 수 있어, OOB 경로에서는
- * usleep() 대신 이것을 쓴다. */
+/* Busy-wait at least `ns` without any syscall (clock_gettime is a vDSO read on
+ * aarch64), so an EVL OOB thread can call it without being demoted in-band.
+ * Use this instead of usleep() on OOB-reachable paths. */
 void pibase_busy_wait_ns(long ns);
 
 void pibase_dma_enable_ch(int ch);
 void pibase_dma_reset_ch(int ch);
 void pibase_dma_start_ch(int ch, uint32_t cb_bus_addr);
 
-/* usleep() 사용 — OOB 컨텍스트에서 안전하지 않다. 0 / -1(에러) / -2(타임아웃). */
+/* Uses usleep() — NOT safe in OOB context. 0 / -1 (error) / -2 (timeout). */
 int  pibase_dma_wait_ch(int ch, int timeout_us);
 
-/* 순수 레지스터 읽기 — OOB 안전. */
+/* Pure register reads — OOB-safe. */
 int  pibase_dma_active_ch(int ch);
 int  pibase_dma_error_ch(int ch);
 

@@ -63,8 +63,9 @@
 #define PWM_TI      ((1u << 6) | ((uint32_t)DMA_PWM_DREQ << 16) | DELAY_TI)
 
 #define MIN_GPIO_NUM    1
-/* 파형은 GPSET0/GPCLR0 로만 나간다 — bank0(GPIO 0~31) 밖은 표현할 마스크가
- * 없다. 32 를 허용하면 1u<<32 가 되어 마스크가 0 이 되고 조용히 무출력. */
+/* Waveforms are emitted through GPSET0/GPCLR0 only, so nothing outside bank0
+ * (GPIO 0-31) can be expressed. Allowing 32 would make the mask 1u<<32, which
+ * evaluates to 0 and silently emits nothing. */
 #define MAX_GPIO_NUM    31
 #define MIN_FREQ        1
 #define MAX_FREQ        1000000
@@ -102,29 +103,29 @@ typedef struct {
     int spot;
 } WaveformEvent;
 
-/* init_pilib(PIBASE_INIT_DMABUF) 이후 호출한다 — DMA 파형 버퍼가 필요해
- * DMABUF 없이 초기화되면 실패한다. */
+/* Call after init_pilib(PIBASE_INIT_DMABUF); the DMA waveform buffer is
+ * required, so this fails if pibase was initialised without DMABUF. */
 int  init_pwm_module(void);
 
-/* millis 는 DMA 채널을 리셋한 *뒤* 대기하는 시간이다 — 이 구간에는 파형이
- * 이미 멈춰 있어 핀이 얼어붙은 레벨 그대로 유지된다. HIGH 에서 얼면 그만큼
- * 넓은 펄스로 보이므로, 안전하게 끄려면 호출 전에 스스로 all-low 파형을
- * 흘려 핀을 내려둔 뒤 millis=0 으로 부르는 편이 낫다
- * (esc_proto_deinit 이 그렇게 한다). */
+/* millis is a delay taken *after* the DMA channel is reset. The waveform is
+ * already stopped during that window, so each pin holds whatever level it
+ * froze at — freezing HIGH reads as one pulse that wide. To shut down safely,
+ * drive an all-low waveform yourself to settle the pins first, then call this
+ * with millis=0 (which is what esc_proto_deinit does). */
 void exit_pwm_module(int millis);
 
 int set_pwm_gpio(int gpio);
 
-/* 캐리어 주파수(Hz). 1,000,000 의 약수여야 한다. */
+/* Carrier frequency in Hz. Must be a divisor of 1,000,000. */
 int set_pwm_frequency(int gpio, int frequency);
 
-/* 듀티 분모. 분자는 set_pwm_value() 가 정한다. */
+/* Duty denominator; set_pwm_value() supplies the numerator. */
 int set_pwm_range(int gpio, int range);
 
 /* 0 ≤ value ≤ range */
 int set_pwm_value(int gpio, int value);
 
-/* 대기 중인 변경을 모아 DMA 파형을 빌드하고 시작한다. */
+/* Build and start the DMA waveform from all pending changes. */
 int apply_pwm(void);
 
 #endif /* PWM_H */
