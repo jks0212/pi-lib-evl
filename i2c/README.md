@@ -56,10 +56,6 @@ read through the aarch64 vDSO), while `init`/`exit`/`dump` are in-band only.
 
 ## Notes
 
-- **The [`dma-buffer`](../dma-buffer/) kernel module is not needed.** i2c1 uses
-  no DMA buffer, so initialising with `init_pilib(PIBASE_INIT_NONE)` never
-  opens `/dev/dma_buffer`.
-
 - **Every transfer API blocks.** It busy-polls the registers until the
   transaction completes, occupying the calling thread for that whole time.
   There is no asynchronous split pair like `spi0`'s
