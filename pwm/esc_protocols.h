@@ -71,7 +71,9 @@ typedef struct EscProtoCtx EscProtoCtx;
 /*
  *   gpios[] : GPIO 번호 배열 (1-31)
  *   count   : 1-MAX_MOTORS
- * 반환 시점에 모든 출력이 min_us 로 무장되어 있다. 실패 시 NULL.
+ * 반환 시점의 출력은 백엔드마다 다르다 — Analog 은 min_us(무장 idle)를
+ * 내보내고, Digital 은 value 0(MOTOR_STOP) 프레임만 흘린다. Digital 에서
+ * 실제 idle throttle 로 올라가는 것은 esc_proto_arm() 이후다. 실패 시 NULL.
  */
 EscProtoCtx *esc_proto_init(EscProto proto, const int *gpios, int count);
 

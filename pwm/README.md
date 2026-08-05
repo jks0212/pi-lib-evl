@@ -62,9 +62,16 @@ PWM/OneShot, Digital DShot)을 얹은 per-motor API 다. LED·서보·범용 파
  apply_pwm();
  ```
 
-4. 정리 — 인자는 정리 전에 all-low 파형을 유지할 시간(ms)이다:
+4. 정리 — `exit_pwm_module()` 의 인자는 DMA 리셋 *뒤* 대기 시간이라 그동안
+ 핀이 얼어붙은 레벨로 유지된다. 안전하게 끄려면 all-low 파형을 먼저 흘려
+ 핀을 내린 다음 `0` 으로 부른다:
  ```c
- exit_pwm_module(50);
+ set_pwm_value(pin1, 0);          // 전 채널 듀티 0
+ set_pwm_value(pin2, 0);
+ apply_pwm();
+ usleep(50 * 1000);               // all-low 파형이 핀을 내릴 시간
+
+ exit_pwm_module(0);
  exit_pilib();
  ```
 
@@ -77,8 +84,8 @@ PWM/OneShot, Digital DShot)을 얹은 per-motor API 다. LED·서보·범용 파
 ESC 를 구동할 때는 이쪽을 쓴다. `esc_proto_init()` 이 `init_pilib()` 과
 `init_pwm_module()` 을 내부에서 호출하므로 위의 초기화는 필요 없다.
 
-1. 초기화 — 프로토콜과 모터 GPIO 를 지정한다. 반환 시점에 모든 출력이
- `min_us` 로 무장돼 있다:
+1. 초기화 — 프로토콜과 모터 GPIO 를 지정한다. 반환 직후 출력은 Analog 이면
+ `min_us`(무장 idle), Digital 이면 `0`(MOTOR_STOP)이다:
  ```c
  #include <stdio.h>
  #include "esc_protocols.h"

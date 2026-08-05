@@ -106,7 +106,11 @@ typedef struct {
  * DMABUF 없이 초기화되면 실패한다. */
 int  init_pwm_module(void);
 
-/* millis 동안 all-low 파형을 유지한 뒤 정리한다(teardown 시 잘린 펄스 방지). */
+/* millis 는 DMA 채널을 리셋한 *뒤* 대기하는 시간이다 — 이 구간에는 파형이
+ * 이미 멈춰 있어 핀이 얼어붙은 레벨 그대로 유지된다. HIGH 에서 얼면 그만큼
+ * 넓은 펄스로 보이므로, 안전하게 끄려면 호출 전에 스스로 all-low 파형을
+ * 흘려 핀을 내려둔 뒤 millis=0 으로 부르는 편이 낫다
+ * (esc_proto_deinit 이 그렇게 한다). */
 void exit_pwm_module(int millis);
 
 int set_pwm_gpio(int gpio);
