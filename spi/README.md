@@ -9,25 +9,12 @@ DMA 로 구동하는 고속 단일 디바이스용이고, `spi1` 은 AUX SPI1(GP
 직접 만드는 신호는 CS(칩셀렉트)뿐인데, 네이티브 CS 의 3개 제한을 벗어나고
 알려진 타이밍 이슈를 피하기 위한 선택이다 (Linux 메인라인 드라이버도 동일).
 
-## Installation
-
-1. 독립 실행 예제가 없다. 소비 측이 `spi0.c` / `spi1.c` 를 `pibase.c` 와 함께
- 자체 빌드에 포함시킨다:
- ```bash
- gcc -O2 -Wall -I.. -c spi0.c spi1.c
- ```
-
-2. `spi0` 은 DMA 버퍼에 CB 와 페이로드를 배치하므로
- [`dma-buffer`](../dma-buffer/) 모듈이 필요하다. `spi1` 은 쓰지 않아 없어도
- 된다:
- ```bash
- sudo insmod ../dma-buffer/dma_buffer.ko
- ```
+`spi0` 은 DMA 버퍼에 CB 와 페이로드를 배치하므로 [`dma-buffer`](../dma-buffer/) 
+모듈이 필요하다. `spi1` 은 쓰지 않아 없어도된다.
 
 ## How to use — spi0
 
 1. 초기화 — DMA 버퍼가 필요하므로 `PIBASE_INIT_DMABUF` 로 pibase 를 올린다.
- DMA 채널 5 는 pwm 전용이므로 넘기면 안 된다:
  ```c
  #include "pibase.h"
  #include "spi0.h"
@@ -106,8 +93,6 @@ DMA 로 구동하는 고속 단일 디바이스용이고, `spi1` 은 AUX SPI1(GP
 ## Notes
 
 - root 권한이 필요하다 (`/dev/mem` 접근, `spi0` 은 `/dev/dma_buffer` 도).
-- **`spi1` 은 [`dma-buffer`](../dma-buffer/) 커널 모듈 없이 동작한다.**
-  `init_pilib(PIBASE_INIT_NONE)` 이면 `/dev/dma_buffer` 를 열지 않는다.
 - `spi0` 의 DMA 전송은 RX 채널을 TX 보다 먼저 시작한다. 순서를 바꾸면 첫
   바이트를 잃는다.
 - **이름 함정**: Broadcom 레지스터 문서와 Linux 드라이버는 `spi1` 이 쓰는
