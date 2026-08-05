@@ -10,6 +10,15 @@ straight from a real-time (OOB) loop. `write`/`read`/`read_regs`/`bus_recover`
 use only register polling and `clock_gettime(CLOCK_MONOTONIC)` (a pure memory
 read through the aarch64 vDSO), while `init`/`exit`/`dump` are in-band only.
 
+## Dependency
+
+- [`dma-buffer`](../dma-buffer/) — **not needed**. i2c1 uses no DMA buffer, so
+ initialising with `init_pilib(PIBASE_INIT_NONE)` never opens
+ `/dev/dma_buffer` and the kernel module can stay unloaded.
+
+- `pibase.c/h` — the shared register mapping layer, compiled in alongside this
+ module. i2c1 only relies on its GPIO register map.
+
 ## How to use
 
 1. Initialise. pibase only needs the register maps, so `PIBASE_INIT_NONE` is
