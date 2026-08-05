@@ -1,19 +1,29 @@
 # i2c
 
-`i2c1` 은 BSC1 레지스터를 직접 mmap 해 제어하는 베어메탈 I2C 마스터다
-(GPIO2=SDA1, GPIO3=SCL1, ALT0). 커널 `i2c-dev`(ioctl) 경로를 쓰지 않고
-폴링으로 동작하며, SCL 은 Standard(100kHz)부터 Fast mode Plus(1MHz)까지
-지원한다.
+`i2c1` is a bare-metal I2C master that mmaps the BSC1 registers and drives them
+directly (GPIO2=SDA1, GPIO3=SCL1, ALT0). It skips the kernel `i2c-dev` (ioctl)
+path, works by polling, and supports SCL from Standard mode (100 kHz) up to
+Fast mode Plus (1 MHz).
 
-전송 경로가 syscall 을 전혀 쓰지 않도록 설계돼 있어 실시간(OOB) 루프에서
-직접 호출할 수 있다. `write`/`read`/`read_regs`/`bus_recover` 는 레지스터
-폴링과 `clock_gettime(CLOCK_MONOTONIC)`(aarch64 vDSO 순수 메모리 읽기)만
-사용하고, `init`/`exit`/`dump` 만 in-band 전용이다.
+The transfer path is designed to make no syscalls at all, so it can be called
+straight from a real-time (OOB) loop. `write`/`read`/`read_regs`/`bus_recover`
+use only register polling and `clock_gettime(CLOCK_MONOTONIC)` (a pure memory
+read through the aarch64 vDSO), while `init`/`exit`/`dump` are in-band only.
+
+## Installation
+
+There is no standalone example. Consumers compile `i2c1.c` together with
+`pibase.c` as part of their own build. The [`dma-buffer`](../dma-buffer/)
+kernel module is not required.
+
+```bash
+gcc -O2 -Wall -I.. -c i2c1.c
+```
 
 ## How to use
 
-1. 초기화 — pibase 는 레지스터 맵만 있으면 되므로 `PIBASE_INIT_NONE` 으로
- 충분하다. `core_hz` 에 0 을 넘기면 VPU 클럭을 자동 감지한다:
+1. Initialise. pibase only needs the register maps, so `PIBASE_INIT_NONE` is
+ enough. Passing 0 for `core_hz` auto-detects the VPU clock:
  ```c
  #include "pibase.h"
  #include "i2c1.h"
@@ -26,7 +36,8 @@
  }
  ```
 
-2. 전송 — 주소는 7비트다. 반환값은 `I2C1_OK`(0) 또는 음수 에러코드다:
+2. Transfer. Addresses are 7-bit. The return value is `I2C1_OK` (0) or a
+ negative error code:
  ```c
  i2c1_write(addr, buf, len);
  i2c1_read(addr, buf, len);
@@ -36,61 +47,71 @@
  i2c1_read_regs(addr, reg, buf, len);
  ```
 
-3. 버스 복구 — 타임아웃/NACK 후 슬레이브가 SDA 를 잡은 채 멈출 수 있다.
- SCL 9펄스 + STOP 으로 해제를 시도하며, 재시도 여부는 호출자 몫이다:
+3. Bus recovery. After a timeout or NACK a slave can stall while holding SDA.
+ This attempts to release it with 9 SCL pulses plus a STOP; retrying is up to
+ the caller:
  ```c
  if (i2c1_read_reg(addr, reg) < 0) {
     i2c1_bus_recover();
  }
  ```
 
-4. 정리:
+4. Clean up:
  ```c
  i2c1_exit();
  ```
 
-`i2c1_set_stretch_timeout(scl_cycles)` 로 HW 스트레칭 상한을 조정하고,
-`i2c1_dump()` 로 레지스터 상태를 확인할 수 있다.
+`i2c1_set_stretch_timeout(scl_cycles)` adjusts the hardware stretch limit, and
+`i2c1_dump()` reports the register state.
 
 ## Notes
 
-- **[`dma-buffer`](../dma-buffer/) 커널 모듈이 필요 없다.** i2c1 은 DMA 버퍼를
-  쓰지 않으므로 `init_pilib(PIBASE_INIT_NONE)` 으로 초기화하면 `/dev/dma_buffer`
-  를 열지 않는다.
-- **전송 API 는 모두 블로킹이다.** 트랜잭션이 끝날 때까지 레지스터를
-  busy-poll 하므로 그 시간만큼 호출 스레드를 점유한다. `spi0` 의
-  `spi_dma_start`/`spi_dma_collect` 같은 비동기 분리 쌍은 없다. 주기적
-  루프에 넣기 전에 아래로 점유율을 가늠할 것.
+- **The [`dma-buffer`](../dma-buffer/) kernel module is not needed.** i2c1 uses
+  no DMA buffer, so initialising with `init_pilib(PIBASE_INIT_NONE)` never
+  opens `/dev/dma_buffer`.
 
-  레지스터 읽기 N바이트의 버스 시간은 대략 `(N+3) × 9비트 ÷ SCL` 이다
-  (START/RS/STOP 로 몇 µs 더 붙는다). 6바이트 읽기 기준:
+- **Every transfer API blocks.** It busy-polls the registers until the
+  transaction completes, occupying the calling thread for that whole time.
+  There is no asynchronous split pair like `spi0`'s
+  `spi_dma_start`/`spi_dma_collect`. Estimate the share below before putting
+  this in a periodic loop.
 
-  | SCL | 버스 시간 | 1kHz 루프 | 4kHz 루프 | 8kHz 루프 |
+  The bus time of an N-byte register read is roughly `(N+3) x 9 bits / SCL`
+  (START/RS/STOP add a few us). For a 6-byte read:
+
+  | SCL | Bus time | 1 kHz loop | 4 kHz loop | 8 kHz loop |
   |---|---|---|---|---|
-  | 100 kHz | 약 0.84 ms | 84% | 초과 | 초과 |
-  | 400 kHz | 약 0.21 ms | 21% | 84% | 초과 |
-  | 1 MHz | 약 0.08 ms | 8% | 34% | 67% |
+  | 100 kHz | approx. 0.84 ms | 84% | exceeds | exceeds |
+  | 400 kHz | approx. 0.21 ms | 21% | 84% | exceeds |
+  | 1 MHz | approx. 0.08 ms | 8% | 34% | 67% |
 
-  이 값은 **하한**이다. 슬레이브가 클럭 스트레칭을 하면 그만큼 늘어난다.
-  CPU 성능과는 무관하다 — 버스 클럭에 묶인 시간이다.
+  These are **lower bounds**. Clock stretching by the slave adds to them. They
+  do not depend on CPU speed - the time is tied to the bus clock.
 
-- **SCL 을 올리면 스트레칭 허용치가 함께 줄어든다.** `CLKT` 기본값 64 는
-  시간이 아니라 SCL 사이클 단위라, 실제 허용 시간은 100kHz 에서 639µs,
-  400kHz 에서 159µs, 1MHz 에서 63µs 다. 느린 슬레이브를 고속으로 물릴 때는
-  `i2c1_set_stretch_timeout()` 으로 올려야 할 수 있다.
+- **Raising SCL shrinks the stretch allowance with it.** The `CLKT` default of
+  64 counts SCL cycles rather than time, so the real allowance is 639 us at
+  100 kHz, 159 us at 400 kHz and 63 us at 1 MHz. Driving a slow slave at a high
+  rate may need `i2c1_set_stretch_timeout()` raised.
 
-- **하드웨어 I2C 이고 비트뱅이 아니다.** 메인 전송 경로는 BSC1 컨트롤러
-  레지스터(FIFO/제어/상태)를 직접 조작한다. 실제 GPIO 비트뱅은
-  `i2c1_bus_recover()` 하나뿐이다.
-- 타임아웃이 이중으로 걸려 있다. HW 는 CLKT 레지스터가 슬레이브의 과도한
-  클럭 스트레칭을 끊고(기본 64사이클 @400kHz = 160µs), SW 는 트랜잭션 전체에
-  벽시계 데드라인을 둬 CLKT 가 못 잡는 고장까지 덮는다. 어느 경우든 유한
-  시간 내 에러 반환이 보장된다.
-- SCL 은 감지한 core 클럭에서 CDIV 를 역산하므로 보드 모델이 달라도 요청한
-  값으로 수렴한다. 다만 core 클럭은 init 때 한 번만 읽으므로, 이후 governor
-  가 VPU 를 스케일하면 SCL 이 그만큼 떨어진다. 고정이 필요하면 `config.txt`
-  의 `core_freq` 를 박거나 `i2c1_init` 의 `core_hz` 인자로 명시한다.
-- BCM283x/2711 BSC 에는 클럭 스트레칭 처리 실리콘 버그가 있다. 스트레칭
-  없는 센서를 쓰는 것이 최선이고, 필요하면 SCL 을 낮춰 회피한다.
-- 커널 `i2c-bcm2835` 가 BSC1 을 잡고 있으면 init 이 sysfs unbind 로 회수하고
-  exit 이 rebind 로 돌려놓는다 (root 필요).
+- **This is hardware I2C, not bit-banging.** The main transfer path drives the
+  BSC1 controller registers (FIFO, control, status) directly. The only real
+  GPIO bit-banging is `i2c1_bus_recover()`.
+
+- Timeouts are layered. In hardware the `CLKT` register cuts off a slave that
+  stretches the clock too long (64 cycles = 160 us at 400 kHz by default); in
+  software a wall-clock deadline covers the whole transaction, catching
+  failures `CLKT` cannot. Either way an error return in finite time is
+  guaranteed.
+
+- SCL is derived by computing CDIV from the detected core clock, so the result
+  converges on the requested value regardless of board model. The core clock is
+  read only once at init, though, so if the governor later scales the VPU the
+  SCL drops with it. To pin it, set `core_freq` in `config.txt` or pass
+  `core_hz` explicitly to `i2c1_init`.
+
+- The BCM283x/2711 BSC has a silicon bug in its clock-stretching handling.
+  Sensors that do not stretch are the safest choice; otherwise lowering SCL
+  often works around it.
+
+- If the kernel `i2c-bcm2835` driver holds BSC1, init reclaims it with a sysfs
+  unbind and exit rebinds it (root required).
