@@ -193,6 +193,14 @@ volatile uint32_t *pibase_get_gpio_reg(void);
  * serves out-of-band. Use this instead of usleep() on OOB-reachable paths. */
 void pibase_busy_wait_ns(long ns);
 
+/* Core (VPU) clock in Hz, the source SPI0 and the BSC (I2C) blocks divide.
+ * Read from /sys/kernel/debug/clk/vpu/clk_rate (root, debugfs mounted),
+ * falling back to a per-model default with a warning (Pi4 500M / Pi3 and
+ * Zero2W 400M / older 250M). Firmware settings move it - force_turbo takes a
+ * Pi Zero from 250 to 400 MHz - so derive dividers from this, not from a
+ * constant. Call after init_pilib(). */
+int pibase_core_clock_hz(void);
+
 /* Whether DMA channel `ch` may be driven from here. The firmware leaves the
  * channels in the device tree's brcm,dma-channel-mask to the OS and keeps the
  * rest (on BCM2835/2837 that includes 6 and 7). True when the mask cannot be

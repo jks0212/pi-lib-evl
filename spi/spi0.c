@@ -102,6 +102,19 @@ void spi_set_clkdiv(int clk_div)
     s_spi_reg[SPI_CLK] = (uint32_t)clk_div;
 }
 
+int spi_clkdiv_for_hz(int hz)
+{
+    /* Round up so SCLK stays at or below hz, then up to even: the hardware
+     * drops the low bit of CDIV. */
+    int core = pibase_core_clock_hz();
+    if (hz <= 0) hz = 1;
+    long div = ((long)core + hz - 1) / hz;
+    if (div & 1) div++;
+    if (div < 2) div = 2;
+    if (div > 0xFFFE) div = 0xFFFE;
+    return (int)div;
+}
+
 void exit_spi_module(void)
 {
     if (!s_initialized) return;

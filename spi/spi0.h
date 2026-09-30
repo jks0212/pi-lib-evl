@@ -91,8 +91,16 @@
  * so this fails if pibase was initialised without DMABUF.
  *
  * clk_div: SPI freq = core_clk / clk_div (200 gives 1 MHz on a 200 MHz core).
+ *          The core clock differs by board and firmware setting, so derive it
+ *          with spi_clkdiv_for_hz() rather than hard-coding it.
  * Returns 0 / -1. */
 int  init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx);
+
+/* Divider that keeps SCLK at or below hz on the running core clock
+ * (pibase_core_clock_hz): rounded up, and to an even value since the hardware
+ * ignores bit 0. The actual SCLK is pibase_core_clock_hz() / divider.
+ * Call after init_pilib(). */
+int  spi_clkdiv_for_hz(int hz);
 
 /* Call between transfers. Useful on devices whose config-register access and
  * bulk reads have different clock limits, to slow only the config phase.

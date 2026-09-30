@@ -245,6 +245,27 @@ static volatile uint32_t *s_dma_chan(int ch)
     return (volatile uint32_t *)((uint8_t *)s_dma_reg + (ch * DMA_CHAN_STRIDE));
 }
 
+int pibase_core_clock_hz(void)
+{
+    int fd = open("/sys/kernel/debug/clk/vpu/clk_rate", O_RDONLY);
+    if (fd >= 0) {
+        char b[24] = { 0 };
+        ssize_t n = read(fd, b, sizeof(b) - 1);
+        close(fd);
+        if (n > 0) {
+            long hz = atol(b);
+            if (hz >= 100000000L && hz <= 1000000000L)
+                return (int)hz;
+        }
+    }
+    int hz = (pibase_phys_base_reg == BCM2711_BASE_REG) ? 500000000 :
+             (pibase_phys_base_reg == BCM2837_BASE_REG) ? 400000000 :
+                                                          250000000;
+    fprintf(stderr, "pibase: cannot read VPU clk_rate, assuming %d MHz\n",
+            hz / 1000000);
+    return hz;
+}
+
 bool pibase_dma_ch_usable(int ch)
 {
     uint32_t mask;

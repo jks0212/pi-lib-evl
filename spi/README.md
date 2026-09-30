@@ -28,13 +28,17 @@ choice the Linux mainline driver makes.
  `PIBASE_INIT_DMABUF`. DMA channel 5 belongs to pwm and must not be passed
  here. Channels outside the device tree's `brcm,dma-channel-mask` belong to
  the firmware (6 and 7 on BCM2835/2837) and are refused; the defaults (8, 9)
- are available on every supported Pi:
+ are available on every supported Pi. SCLK is the core clock divided by
+ `clk_div`, and the core clock differs by board and firmware setting (a Pi Zero
+ runs 250 MHz, or 400 MHz with `force_turbo`), so derive the divider from the
+ frequency you want:
  ```c
  #include "pibase.h"
  #include "spi0.h"
 
  init_pilib(PIBASE_INIT_DMABUF);
- init_spi_module(clk_div, SPI_DEFAULT_DMA_CH_TX, SPI_DEFAULT_DMA_CH_RX);
+ init_spi_module(spi_clkdiv_for_hz(8000000),   /* at most 8 MHz */
+                 SPI_DEFAULT_DMA_CH_TX, SPI_DEFAULT_DMA_CH_RX);
  ```
 
 2. Polled transfer, for low-rate register access such as device setup. A NULL

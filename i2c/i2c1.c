@@ -324,28 +324,6 @@ static void s_kernel_driver_rebind(void)
     close(fd);
 }
 
-/* Auto-detect the core (VPU) clock: debugfs first, per-model default after */
-static int s_detect_core_hz(void)
-{
-    int fd = open("/sys/kernel/debug/clk/vpu/clk_rate", O_RDONLY);
-    if (fd >= 0) {
-        char b[24] = { 0 };
-        ssize_t n = read(fd, b, sizeof(b) - 1);
-        close(fd);
-        if (n > 0) {
-            long hz = atol(b);
-            if (hz >= 100000000L && hz <= 1000000000L)
-                return (int)hz;
-        }
-    }
-    int hz = (pibase_phys_base_reg == BCM2711_BASE_REG) ? 500000000 :
-             (pibase_phys_base_reg == BCM2837_BASE_REG) ? 400000000 :
-                                                          250000000;
-    fprintf(stderr, "i2c1: cannot read VPU clk_rate, assuming %d MHz "
-            "(pass core_hz explicitly if the exact SCL matters)\n", hz / 1000000);
-    return hz;
-}
-
 int i2c1_init(int scl_hz, int core_hz)
 {
     if (s_reg) return 0;
@@ -370,7 +348,7 @@ int i2c1_init(int scl_hz, int core_hz)
         return -1;
     }
 
-    s_core_hz = (core_hz > 0) ? core_hz : s_detect_core_hz();
+    s_core_hz = (core_hz > 0) ? core_hz : pibase_core_clock_hz();
     s_scl_hz  = scl_hz;
 
     /* CDIV must be even (the HW rounds odd values down); round explicitly so the
