@@ -67,6 +67,12 @@ int init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx)
         return -1;
     }
 
+    if (!pibase_dma_ch_usable(dma_ch_tx) || !pibase_dma_ch_usable(dma_ch_rx)) {
+        fprintf(stderr, "spi0: DMA channel %d/%d is kept by the firmware "
+                        "(brcm,dma-channel-mask)\n", dma_ch_tx, dma_ch_rx);
+        return -1;
+    }
+
     s_dma_ch_tx = dma_ch_tx;
     s_dma_ch_rx = dma_ch_rx;
 

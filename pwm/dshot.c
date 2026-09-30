@@ -272,6 +272,11 @@ int dshot_init(const int *gpios, int count, DshotSpeed speed, int frame_hz)
             return -1;
         }
     }
+    if (!pibase_dma_ch_usable(DMA_CHAN)) {
+        fprintf(stderr, "dshot_init: DMA channel %d is kept by the firmware "
+                        "(brcm,dma-channel-mask)\n", DMA_CHAN);
+        return -1;
+    }
 
     s_pwm_reg   = pibase_map_segment((uint32_t)PHYS_PWM_BASE,   PAGE_SIZE);
     s_clock_reg = pibase_map_segment((uint32_t)PHYS_CLOCK_BASE, PAGE_SIZE);

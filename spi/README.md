@@ -26,7 +26,9 @@ choice the Linux mainline driver makes.
 
 1. Initialise. The DMA buffer is required, so bring pibase up with
  `PIBASE_INIT_DMABUF`. DMA channel 5 belongs to pwm and must not be passed
- here:
+ here. Channels outside the device tree's `brcm,dma-channel-mask` belong to
+ the firmware (6 and 7 on BCM2835/2837) and are refused; the defaults (8, 9)
+ are available on every supported Pi:
  ```c
  #include "pibase.h"
  #include "spi0.h"

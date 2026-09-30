@@ -41,7 +41,7 @@ int      pibase_clock_khz;
 static bool             s_initialized = false;
 
 static void            *s_dma_buf   = NULL;
-static uint32_t         s_phys_addr = 0;
+static uint32_t         s_bus_addr  = 0;   /* bus address of s_dma_buf[0] */
 
 static volatile uint32_t *s_dma_reg  = NULL;
 static volatile uint32_t *s_gpio_reg = NULL;
@@ -91,6 +91,65 @@ static void s_set_base_addresses(void)
     fprintf(stderr, "pibase: unsupported Pi version %d\n", v);
 }
 
+/* Read a device-tree property as big-endian 32-bit cells. Returns the number
+ * of cells read, or -1. */
+static int s_read_dt_cells(const char *path, uint32_t *cells, int max_cells)
+{
+    uint8_t raw[256];
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return -1;
+    size_t n = fread(raw, 1, sizeof(raw), fp);
+    fclose(fp);
+    if (n == 0 || n % 4 != 0 || (int)(n / 4) > max_cells) return -1;
+    for (size_t i = 0; i < n / 4; i++)
+        cells[i] = ((uint32_t)raw[4 * i] << 24) | ((uint32_t)raw[4 * i + 1] << 16) |
+                   ((uint32_t)raw[4 * i + 2] << 8) | raw[4 * i + 3];
+    return (int)(n / 4);
+}
+
+static uint64_t s_cells_value(const uint32_t *cells, int count)
+{
+    uint64_t v = 0;
+    for (int i = 0; i < count; i++)
+        v = (v << 32) | cells[i];
+    return v;
+}
+
+/* Translate a physical RAM range to the bus address the DMA engine must use,
+ * through the /soc node's dma-ranges. The alias differs per SoC and kernel:
+ * BCM2711 uses 0xC0000000 (no VC L2), while the Raspberry Pi kernel maps
+ * BCM2835 RAM at 0x80000000 so DMA goes through the VC L2 the ARM also writes
+ * through. A hard-coded 0xC0000000 bypasses that L2 on BCM2835 and the DMA
+ * reads stale memory. */
+static int s_phys_to_bus(uint64_t phys, uint64_t len, uint32_t *bus)
+{
+    uint32_t cells[64];
+    if (s_read_dt_cells(DT_ROOT_ADDR_CELLS, cells, 1) != 1) return -1;
+    int pc = (int)cells[0];
+    if (s_read_dt_cells(DT_SOC_ADDR_CELLS, cells, 1) != 1) return -1;
+    int cc = (int)cells[0];
+    if (s_read_dt_cells(DT_SOC_SIZE_CELLS, cells, 1) != 1) return -1;
+    int sc = (int)cells[0];
+    if (pc < 1 || pc > 2 || cc < 1 || cc > 2 || sc < 1 || sc > 2) return -1;
+
+    int n = s_read_dt_cells(DT_SOC_DMA_RANGES, cells, 64);
+    int entry = cc + pc + sc;
+    if (n < entry || n % entry != 0) return -1;
+
+    for (int e = 0; e < n; e += entry) {
+        uint64_t child  = s_cells_value(&cells[e], cc);
+        uint64_t parent = s_cells_value(&cells[e + cc], pc);
+        uint64_t size   = s_cells_value(&cells[e + cc + pc], sc);
+        if (phys >= parent && phys + len <= parent + size) {
+            uint64_t b = child + (phys - parent);
+            if (b + len > 0x100000000ULL) return -1;
+            *bus = (uint32_t)b;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 static int s_init_dmabuf(void)
 {
     int fd = open(DEVICE_PATH_NAME, O_RDWR | O_SYNC);
@@ -102,17 +161,32 @@ static int s_init_dmabuf(void)
     s_dma_buf = mmap(NULL, DMA_BUF_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (s_dma_buf == MAP_FAILED) {
         perror("pibase: mmap(dma_buffer)");
+        s_dma_buf = NULL;
         close(fd);
         return -1;
     }
 
-    if (ioctl(fd, DMA_BUF_IOCTL_GET_PHYS_ADDR, &s_phys_addr) < 0) {
+    /* The driver copies a dma_addr_t, which is 8 bytes on arm64 and 4 bytes on
+     * 32-bit ARM. Receive it in 64 bits so neither overruns the destination;
+     * the zero upper half is correct for the 4-byte case (little-endian). */
+    uint64_t phys = 0;
+    if (ioctl(fd, DMA_BUF_IOCTL_GET_PHYS_ADDR, &phys) < 0) {
         perror("pibase: ioctl(GET_PHYS_ADDR)");
+        munmap(s_dma_buf, DMA_BUF_SIZE);
+        s_dma_buf = NULL;
         close(fd);
         return -1;
     }
-
     close(fd);
+
+    if (s_phys_to_bus(phys, DMA_BUF_SIZE, &s_bus_addr) < 0) {
+        fprintf(stderr, "pibase: no DMA bus address for phys 0x%llx "
+                "(device tree %s)\n", (unsigned long long)phys, DT_SOC_DMA_RANGES);
+        munmap(s_dma_buf, DMA_BUF_SIZE);
+        s_dma_buf = NULL;
+        return -1;
+    }
+
     memset(s_dma_buf, 0, DMA_BUF_SIZE);
     return 0;
 }
@@ -123,7 +197,7 @@ static void s_exit_dmabuf(void)
         munmap(s_dma_buf, DMA_BUF_SIZE);
         s_dma_buf  = NULL;
     }
-    s_phys_addr = 0;
+    s_bus_addr = 0;
 }
 
 static int s_map_registers(void)
@@ -157,7 +231,7 @@ uint32_t pibase_convert_to_bus_addr(void *ptr)
 {
     if (!s_dma_buf) return 0;
     uintptr_t offset = (uintptr_t)ptr - (uintptr_t)s_dma_buf;
-    return (uint32_t)((s_phys_addr + offset) | 0xC0000000u);
+    return s_bus_addr + (uint32_t)offset;
 }
 
 void *pibase_get_spi_buf(void)  { return s_dma_buf ? (char *)s_dma_buf + SPI_BUF_OFFSET : NULL; }
@@ -169,6 +243,15 @@ volatile uint32_t *pibase_get_gpio_reg(void) { return s_gpio_reg; }
 static volatile uint32_t *s_dma_chan(int ch)
 {
     return (volatile uint32_t *)((uint8_t *)s_dma_reg + (ch * DMA_CHAN_STRIDE));
+}
+
+bool pibase_dma_ch_usable(int ch)
+{
+    uint32_t mask;
+    if (s_read_dt_cells(DT_DMA_CHANNEL_MASK, &mask, 1) != 1 &&
+        s_read_dt_cells(DT_DMA_CHANNEL_MASK_OLD, &mask, 1) != 1)
+        return true;
+    return ch >= 0 && ch < 32 && (mask & (1u << ch)) != 0;
 }
 
 void pibase_dma_enable_ch(int ch)

@@ -60,6 +60,14 @@
 #define PROC_DEVICE_TREE_PATH   "/proc/device-tree/model"
 #define SYS_DEVICE_TREE_PATH    "/sys/firmware/devicetree/base/model"
 
+/* Device-tree properties used to derive DMA bus addresses and channel ownership */
+#define DT_ROOT_ADDR_CELLS      "/proc/device-tree/#address-cells"
+#define DT_SOC_ADDR_CELLS       "/proc/device-tree/soc/#address-cells"
+#define DT_SOC_SIZE_CELLS       "/proc/device-tree/soc/#size-cells"
+#define DT_SOC_DMA_RANGES       "/proc/device-tree/soc/dma-ranges"
+#define DT_DMA_CHANNEL_MASK     "/proc/device-tree/soc/dma-controller@7e007000/brcm,dma-channel-mask"
+#define DT_DMA_CHANNEL_MASK_OLD "/proc/device-tree/soc/dma@7e007000/brcm,dma-channel-mask"
+
 #define MODEL_PI_4          "Raspberry Pi 4"
 #define MODEL_PI_3          "Raspberry Pi 3"
 #define MODEL_PI_2          "Raspberry Pi 2"
@@ -170,17 +178,26 @@ bool pibase_has_dmabuf(void);
 void exit_pilib(void);
 
 /* The three below are only meaningful after a PIBASE_INIT_DMABUF init;
- * otherwise they return 0 / NULL respectively. */
+ * otherwise they return 0 / NULL respectively.
+ * The bus address comes from the device tree's /soc dma-ranges, so it carries
+ * the alias the running kernel uses for DMA on this SoC. */
 uint32_t pibase_convert_to_bus_addr(void *ptr);
 void *pibase_get_spi_buf(void);
 void *pibase_get_pwm_buf(void);
 volatile uint32_t *pibase_get_dma_reg(void);
 volatile uint32_t *pibase_get_gpio_reg(void);
 
-/* Busy-wait at least `ns` without any syscall (clock_gettime is a vDSO read on
- * aarch64), so an EVL OOB thread can call it without being demoted in-band.
- * Use this instead of usleep() on OOB-reachable paths. */
+/* Busy-wait at least `ns` without sleeping, so an EVL OOB thread can call it
+ * without being demoted in-band. clock_gettime is a vDSO read on aarch64 and
+ * ARMv7; ARMv6 has no vDSO and the call becomes a syscall, which the EVL core
+ * serves out-of-band. Use this instead of usleep() on OOB-reachable paths. */
 void pibase_busy_wait_ns(long ns);
+
+/* Whether DMA channel `ch` may be driven from here. The firmware leaves the
+ * channels in the device tree's brcm,dma-channel-mask to the OS and keeps the
+ * rest (on BCM2835/2837 that includes 6 and 7). True when the mask cannot be
+ * read, e.g. on a non-Raspberry Pi device tree. */
+bool pibase_dma_ch_usable(int ch);
 
 void pibase_dma_enable_ch(int ch);
 void pibase_dma_reset_ch(int ch);

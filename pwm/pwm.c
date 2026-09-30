@@ -640,6 +640,12 @@ int init_pwm_module(void)
         return -1;
     }
 
+    if (!pibase_dma_ch_usable(DMA_CHAN)) {
+        fprintf(stderr, "pwm: DMA channel %d is kept by the firmware "
+                        "(brcm,dma-channel-mask)\n", DMA_CHAN);
+        return -1;
+    }
+
 #define MAP_OR_FAIL(ptr, addr) \
     do { \
         (ptr) = pibase_map_segment((uint32_t)(addr), PAGE_SIZE); \

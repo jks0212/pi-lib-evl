@@ -60,9 +60,12 @@
 #define DREQ_SPI0_TX        6
 #define DREQ_SPI0_RX        7
 
-/* Default DMA channels for SPI (channel 5 is reserved for pwm) */
-#define SPI_DEFAULT_DMA_CH_TX   6
-#define SPI_DEFAULT_DMA_CH_RX   7
+/* Default DMA channels for SPI (channel 5 is reserved for pwm). 8 and 9 are in
+ * the OS share of every supported Pi (brcm,dma-channel-mask) and come last in
+ * the kernel's allocation order. 6 and 7 belong to the firmware on
+ * BCM2835/2837. */
+#define SPI_DEFAULT_DMA_CH_TX   8
+#define SPI_DEFAULT_DMA_CH_RX   9
 
 /* =========================================================================
  * SPI DMA Buffer Layout (within the SPI region: [0, PAGE_SIZE))
