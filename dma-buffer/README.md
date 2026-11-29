@@ -7,6 +7,21 @@ control blocks and payloads in this buffer. [`i2c`](../i2c/) and [`spi1`](../spi
 without it: initialise them with `init_pilib(PIBASE_INIT_NONE)` and
 `/dev/dma_buffer` is never opened.
 
+Outside this library, bidirectional DShot in
+[pi-dshot](https://github.com/jks0212/pi-dshot) opens the same device. The 1 MB is
+split so the two never touch each other's part, whichever initialises first:
+
+| Range | Size | User |
+|---|---|---|
+| `0x000000`–`0x001000` | 4 KB | spi0 |
+| `0x001000`–`0x0F0000` | 956 KB | pwm |
+| `0x0F0000`–`0x100000` | 64 KB | pi-dshot (bidirectional only) |
+
+`init_pilib()` clears only the first two (`DMA_BUF_OWN_SIZE` in `pibase.h`).
+Changing `BUFFER_SIZE` in the module, or the reserved 64 KB
+(`DMA_BUF_RESERVED_TAIL` here, `DSHOT_DMA_BUF_BYTES` in pi-dshot), means changing both
+libraries.
+
 ## Installation
 
 1. Build the module:

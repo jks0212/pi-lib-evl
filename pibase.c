@@ -187,7 +187,7 @@ static int s_init_dmabuf(void)
         return -1;
     }
 
-    memset(s_dma_buf, 0, DMA_BUF_SIZE);
+    memset(s_dma_buf, 0, DMA_BUF_OWN_SIZE);
     return 0;
 }
 

@@ -84,9 +84,13 @@
  * Layout within that 1 MB buffer:
  *
  *   [0x000000, 0x001000)  SPI region   (first PAGE_SIZE = 4 KB)
- *   [0x001000, 0x100000)  PWM region   (remaining 1020 KB)
+ *   [0x001000, 0x0F0000)  PWM region   (956 KB)
+ *   [0x0F0000, 0x100000)  reserved tail (64 KB): bidirectional DShot of the
+ *                         pi-dshot library (its DSHOT_DMA_BUF_BYTES). pi-lib
+ *                         never writes here, init_pilib() included, so the
+ *                         two may initialise in either order.
  *
- * Worst-case PWM usage with CB_MAX = 6000: ~703 KB < 1020 KB  ✓
+ * Worst-case PWM usage with CB_MAX = 6000: ~703 KB < 956 KB  ✓
  * SPI usage:                                        ~580 B  < 4 KB   ✓
  * ========================================================================= */
 #define DEVICE_PATH_NAME            "/dev/dma_buffer"
@@ -95,6 +99,8 @@
 
 #define SPI_BUF_OFFSET  0
 #define PWM_BUF_OFFSET  PAGE_SIZE
+#define DMA_BUF_RESERVED_TAIL  0x10000                         /* pi-dshot, see above */
+#define DMA_BUF_OWN_SIZE       (DMA_BUF_SIZE - DMA_BUF_RESERVED_TAIL)
 
 /* byte offset from DMA channel base */
 #define DMA_CS          0x00

@@ -50,7 +50,7 @@ static volatile uint32_t *s_clock_reg = NULL;
  *   DMA CB buffers BUF_0/1/2 :  3 × (CB_MAX+1) × sizeof(DMA_CB)
  *                             =  3 × 192 032 B = 576 096 B
  *   Dummy buffer              :  4 B
- *   Total                     : 720 100 B ≈ 703 KB  (fits in 1020 KB available)
+ *   Total                     : 720 100 B ≈ 703 KB  (fits in the 956 KB PWM region)
  * ========================================================================= */
 static void *s_get_gpio_buff(BufferIdx buf_i)
 {
