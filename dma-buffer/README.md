@@ -67,6 +67,13 @@ libraries.
  }
  ```
 
+4. Order the CPU's accesses against the DMA. Uncached is not ordered. Without
+ a barrier before a start, a channel can run a control block as it was before
+ the CPU's last stores to it. Without one after a channel is seen to have ended,
+ the CPU can read what the channel stored as it was before. Use `dmb oshst`
+ before each start and `dmb oshld` after each end on arm64, as
+ `pibase_dma_wmb()` and `pibase_dma_rmb()` in [`pibase.h`](../pibase.h) do.
+
 ## Diagnostics — read_dma_buffer
 ```
 ./read_dma_buffer               # hexdump the first 256 bytes of the buffer

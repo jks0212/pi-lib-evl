@@ -213,11 +213,53 @@ int pibase_core_clock_hz(void);
  * read, e.g. on a non-Raspberry Pi device tree. */
 bool pibase_dma_ch_usable(int ch);
 
+/* /dev/dma_buffer is Normal non-cacheable memory to the CPU and the DMA
+ * registers are Device memory, and the CPU keeps no order between the two.
+ * With nothing before a start, a channel ran a control block as it was before
+ * the CPU's last store to it: in 0.08-0.19 % of starts on a Zero 2 W, and in up
+ * to 97 % on a Pi 4 under memory load with 64 stores before. With nothing after
+ * a channel was seen to have ended, a Pi 4 under load read a word the DMA had
+ * just stored as it was before, in 0.9 % of reads (2026-12-08). These are the
+ * barriers of Linux's writel() and readl(). pibase_dma_start_ch() and the
+ * status reads below have them; call pibase_dma_wmb() yourself before writing
+ * a channel's CB_AD or CS directly, and before linking a new chain into one
+ * the DMA is running. */
+static inline void pibase_dma_wmb(void)
+{
+#if defined(__aarch64__)
+    __asm__ volatile("dmb oshst" ::: "memory");
+#elif defined(__ARM_ARCH) && __ARM_ARCH >= 7
+    __asm__ volatile("dsb st" ::: "memory");
+#elif defined(__arm__)
+    __asm__ volatile("mcr p15, 0, %0, c7, c10, 4" :: "r"(0) : "memory");
+#else
+    __sync_synchronize();
+#endif
+}
+
+static inline void pibase_dma_rmb(void)
+{
+#if defined(__aarch64__)
+    __asm__ volatile("dmb oshld" ::: "memory");
+#elif defined(__ARM_ARCH) && __ARM_ARCH >= 7
+    __asm__ volatile("dsb sy" ::: "memory");
+#elif defined(__arm__)
+    __asm__ volatile("mcr p15, 0, %0, c7, c10, 4" :: "r"(0) : "memory");
+#else
+    __sync_synchronize();
+#endif
+}
+
 void pibase_dma_enable_ch(int ch);
 void pibase_dma_reset_ch(int ch);
+
+/* Starts with pibase_dma_wmb(): the control blocks and data stored before the
+ * call are what the channel runs. */
 void pibase_dma_start_ch(int ch, uint32_t cb_bus_addr);
 
-/* Uses usleep() — NOT safe in OOB context. 0 / -1 (error) / -2 (timeout). */
+/* Uses usleep() — NOT safe in OOB context. 0 / -1 (error) / -2 (timeout).
+ * This and the two reads below end with pibase_dma_rmb(): once they report a
+ * channel ended, reads of what it stored return the new data. */
 int  pibase_dma_wait_ch(int ch, int timeout_us);
 
 /* Pure register reads — OOB-safe. */

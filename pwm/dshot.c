@@ -143,6 +143,7 @@ static void s_pwm_kick(void)
 static void s_start_dma_seq(const DshotDmaBuf *b)
 {
     volatile uint32_t *c = s_dma_ch();
+    pibase_dma_wmb();
     c[REG_IDX(DMA_CB_AD)] = pibase_convert_to_bus_addr((void *)&b->cb[0]);
     pibase_busy_wait_ns(10000);
     c[REG_IDX(DMA_CS)]    = 2;   /* clear END */
@@ -227,7 +228,7 @@ static void s_build(DshotDmaBuf *b, const uint16_t *values)
     idle->next_cb  = pibase_convert_to_bus_addr(&b->cb[0]);   /* loop */
     idle->debug    = 0;
     idle->unused   = 0;
-    __sync_synchronize();
+    pibase_dma_wmb();
 }
 
 #define DSHOT_MIN_IDLE_US 20
@@ -341,7 +342,7 @@ int dshot_send(const uint16_t *values)
      * (about 1 ms) while stop/restart, settle waits and GAPO recovery all
      * disappear - no syscalls and a few us. */
     int next = (s_tail + 1) % DSHOT_NBUF;
-    s_build(&s_bufs[next], values);      /* ends with __sync_synchronize() */
+    s_build(&s_bufs[next], values);      /* ends with pibase_dma_wmb() */
 
     s_bufs[s_tail].cb[IDLE_CB_IDX].next_cb =
         pibase_convert_to_bus_addr(&s_bufs[next].cb[0]);   /* splice */

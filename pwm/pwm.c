@@ -89,6 +89,7 @@ static void s_enable_dma(void)
 static void s_start_dma(DMA_CB *dma_cb)
 {
     volatile uint32_t *c = s_dma_chan_reg();
+    pibase_dma_wmb();
     c[REG_IDX(DMA_CB_AD)] = pibase_convert_to_bus_addr(dma_cb);
     usleep(10);
     c[REG_IDX(DMA_CS)] = 2;    // clear END flag
@@ -409,6 +410,8 @@ static int s_update_asynced_waveform(void)
         }
     }
 
+    pibase_dma_wmb();
+
     /* Smooth handoff: find where prev and curr CB chains align */
     int update_period = 0;
     for (int i = 0; i < WAVE_NUM; i++) {
@@ -567,6 +570,7 @@ static int s_update_synced_waveform(int freq)
         }
     }
 
+    pibase_dma_wmb();
     if (s_prev_last_cb)
         s_prev_last_cb->next_cb = pibase_convert_to_bus_addr(dma_cbs);
     s_prev_last_cb = curr_last_cb;

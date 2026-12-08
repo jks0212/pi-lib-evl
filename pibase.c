@@ -292,6 +292,7 @@ void pibase_dma_reset_ch(int ch)
 void pibase_dma_start_ch(int ch, uint32_t cb_bus_addr)
 {
     volatile uint32_t *c = s_dma_chan(ch);
+    pibase_dma_wmb();
     c[REG_IDX(DMA_CB_AD)] = cb_bus_addr;
     c[REG_IDX(DMA_CS)]    = DMA_CS_ACTIVE | DMA_CS_END;
 }
@@ -303,6 +304,7 @@ int pibase_dma_wait_ch(int ch, int timeout_us)
         usleep(1);
         timeout_us--;
     }
+    pibase_dma_rmb();
     if (c[REG_IDX(DMA_CS)] & DMA_CS_ERROR) {
         fprintf(stderr, "pibase: DMA ch%d error  CS=0x%08X  DEBUG=0x%08X\n",
                 ch,
@@ -316,12 +318,16 @@ int pibase_dma_wait_ch(int ch, int timeout_us)
 /* Pure register reads — no syscall, safe in OOB context */
 int pibase_dma_active_ch(int ch)
 {
-    return (s_dma_chan(ch)[REG_IDX(DMA_CS)] & DMA_CS_ACTIVE) ? 1 : 0;
+    uint32_t cs = s_dma_chan(ch)[REG_IDX(DMA_CS)];
+    pibase_dma_rmb();
+    return (cs & DMA_CS_ACTIVE) ? 1 : 0;
 }
 
 int pibase_dma_error_ch(int ch)
 {
-    return (s_dma_chan(ch)[REG_IDX(DMA_CS)] & DMA_CS_ERROR) ? 1 : 0;
+    uint32_t cs = s_dma_chan(ch)[REG_IDX(DMA_CS)];
+    pibase_dma_rmb();
+    return (cs & DMA_CS_ERROR) ? 1 : 0;
 }
 
 void pibase_gpio_set_mode_input(int gpio)
