@@ -245,25 +245,79 @@ static volatile uint32_t *s_dma_chan(int ch)
     return (volatile uint32_t *)((uint8_t *)s_dma_reg + (ch * DMA_CHAN_STRIDE));
 }
 
+/* A rate attribute of a debugfs clock in Hz; 0 when it is missing, cannot be
+ * read or is not a real rate (an unbounded clk_max_rate reads as ULONG_MAX). */
+static long s_clk_attr_hz(const char *clk, const char *attr)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "/sys/kernel/debug/clk/%s/%s", clk, attr);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    char b[32] = { 0 };
+    ssize_t n = read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    unsigned long long hz = strtoull(b, NULL, 10);
+    return (hz >= 1000000ULL && hz <= 2000000000ULL) ? (long)hz : 0;
+}
+
+void pibase_core_clock(PibaseCoreClock *c)
+{
+    memset(c, 0, sizeof(*c));
+    c->now_hz = (int)s_clk_attr_hz("fw-clk-core", "clk_rate");
+    if (c->now_hz) {
+        c->min_hz   = (int)s_clk_attr_hz("fw-clk-core", "clk_min_rate");
+        c->max_hz   = (int)s_clk_attr_hz("fw-clk-core", "clk_max_rate");
+        c->pinned   = c->min_hz && c->min_hz == c->max_hz;
+        c->basis_hz = (c->max_hz > c->now_hz) ? c->max_hz : c->now_hz;
+        c->source   = "firmware";
+        return;
+    }
+    c->basis_hz = (int)s_clk_attr_hz("vpu", "clk_rate");
+    if (c->basis_hz) {
+        c->source = "kernel";
+        return;
+    }
+    c->basis_hz = (pibase_phys_base_reg == BCM2711_BASE_REG) ? 500000000 :
+                  (pibase_phys_base_reg == BCM2837_BASE_REG) ? 400000000 :
+                                                               250000000;
+    c->source = "default";
+}
+
 int pibase_core_clock_hz(void)
 {
-    int fd = open("/sys/kernel/debug/clk/vpu/clk_rate", O_RDONLY);
-    if (fd >= 0) {
-        char b[24] = { 0 };
-        ssize_t n = read(fd, b, sizeof(b) - 1);
-        close(fd);
-        if (n > 0) {
-            long hz = atol(b);
-            if (hz >= 100000000L && hz <= 1000000000L)
-                return (int)hz;
-        }
+    static bool s_warned = false;
+    PibaseCoreClock c;
+    pibase_core_clock(&c);
+    if (s_warned)
+        return c.basis_hz;
+    s_warned = true;
+
+    if (!strcmp(c.source, "firmware") && !c.pinned) {
+        if (c.min_hz)
+            fprintf(stderr,
+                    "pibase: core clock not pinned (firmware %d-%d MHz, now %d MHz). "
+                    "Dividers assume %d MHz, so SPI and I2C run at or below their "
+                    "targets, at %d%% of them while the clock is at %d MHz. Pin it in "
+                    "config.txt: core_freq_min equal to core_freq, or force_turbo=1\n",
+                    c.min_hz / 1000000, c.max_hz / 1000000, c.now_hz / 1000000,
+                    c.basis_hz / 1000000,
+                    (int)(100LL * c.min_hz / c.basis_hz), c.min_hz / 1000000);
+        else
+            fprintf(stderr,
+                    "pibase: core clock range unknown (firmware now %d MHz); "
+                    "dividers assume %d MHz and may be off if the firmware moves it\n",
+                    c.now_hz / 1000000, c.basis_hz / 1000000);
+    } else if (!strcmp(c.source, "kernel")) {
+        fprintf(stderr,
+                "pibase: firmware core clock unreadable; using the kernel's vpu "
+                "value %d MHz, which is computed once at boot and misses later "
+                "firmware changes\n", c.basis_hz / 1000000);
+    } else if (!strcmp(c.source, "default")) {
+        fprintf(stderr, "pibase: cannot read the core clock, assuming %d MHz\n",
+                c.basis_hz / 1000000);
     }
-    int hz = (pibase_phys_base_reg == BCM2711_BASE_REG) ? 500000000 :
-             (pibase_phys_base_reg == BCM2837_BASE_REG) ? 400000000 :
-                                                          250000000;
-    fprintf(stderr, "pibase: cannot read VPU clk_rate, assuming %d MHz\n",
-            hz / 1000000);
-    return hz;
+    return c.basis_hz;
 }
 
 bool pibase_dma_ch_usable(int ch)

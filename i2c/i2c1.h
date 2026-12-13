@@ -68,16 +68,16 @@
  *   holding SDA. i2c1_bus_recover() (9 SCL pulses + STOP, GPIO bit-bang,
  *   OOB-safe) attempts to release it; retrying is up to the caller.
  *
- * * Clock: SCL = core (VPU) clock / CDIV. CDIV is derived from the core clock
- *   detected at init, so the resulting SCL converges on the requested scl_hz
- *   regardless of board model. The only residual error is the quantisation
- *   from CDIV having to be even, and the actual SCL is recomputed and fed into
- *   the deadline calculation.
- *   ! The core clock is read only once, at init. If the governor later scales
- *   the VPU (500 -> 250 MHz, say) CDIV stays fixed in the register and SCL
- *   drops accordingly. That is slower but not out of spec, and the SW deadline
- *   already allows for it with a 2x margin. To pin SCL, set core_freq in
- *   config.txt or pass core_hz explicitly to i2c1_init.
+ * * Clock: SCL = core (VPU) clock / CDIV, CDIV even. CDIV is derived at init
+ *   from pibase_core_clock_hz() and rounded up, so SCL is at or below the
+ *   requested scl_hz on any board model. The actual SCL is recomputed and fed
+ *   into the deadline calculation.
+ *   ! CDIV stays fixed in the register while the firmware moves the core clock
+ *   that config.txt does not pin (a Zero 2 W drops from 400 to 250 MHz 60 s
+ *   after boot), and SCL follows the clock. pibase then sizes CDIV for the
+ *   top of the clock's range, so SCL never exceeds scl_hz, and the SW
+ *   deadline is sized for the bottom of it. To run at scl_hz, pin the clock:
+ *   core_freq_min equal to core_freq, or force_turbo=1.
  *
  * * Kernel driver exclusion: if i2c-bcm2835 is bound to BSC1, init reclaims it
  *   through a sysfs unbind (root required) and exit rebinds it.
@@ -142,10 +142,9 @@ enum {
 /*
  * i2c1_init — configure BSC1. [in-band only, after init_pilib(PIBASE_INIT_NONE)]
  *   scl_hz  : target SCL (10k-1M; 100000 / 400000 are the standard rates)
- *   core_hz : BSC source (VPU) clock. 0 means auto-detect:
- *             /sys/kernel/debug/clk/vpu/clk_rate (root), falling back to a
- *             per-model default with a warning (Pi4 500M / Pi3 and Zero2W
- *             400M / older 250M).
+ *   core_hz : BSC source (core/VPU) clock. 0 means pibase_core_clock_hz():
+ *             the firmware's value, or the top of its range when config.txt
+ *             does not pin it (see pibase.h).
  * If the kernel i2c-bcm2835 driver holds BSC1 it is released with a sysfs
  * unbind first, and an error is returned if that fails.
  * Returns 0 or a negative error code.

@@ -57,7 +57,7 @@
  * works without the dma-buffer kernel module.
  *
  * Usage
- *   spi1_init(aux_clk_hz);                       // once, AUXENB + ALT4(19-21)
+ *   spi1_init(0);                                // once, AUXENB + ALT4(19-21), core clock
  *   int slot = spi1_add_device(&(Spi1DevCfg){
  *       .cs_gpio = 18, .cpol = false, .speed_hz = 8000000 });
  *   spi1_transfer(slot, tx, rx, len);
@@ -79,7 +79,7 @@
 #define AUX_ENABLES_SPI1    0x00000002u  /* enable bit for this channel */
 
 /* CNTL0 bits (from linux spi-bcm2835aux.c BCM2835_AUX_SPI_CNTL0_*) */
-#define CNTL0_SPEED_MASK    0xFFF00000u  /* bits[31:20]. speed_field = clk_hz/(2*hz) - 1 */
+#define CNTL0_SPEED_MASK    0xFFF00000u  /* bits[31:20]. SCLK = clk_hz / (2 * (speed_field + 1)) */
 #define CNTL0_SPEED_SHIFT   20
 #define CNTL0_CS_NATIVE     0x000E0000u  /* native CS field - unused here, see above */
 #define CNTL0_VAR_WIDTH     0x00004000u  /* unused - fixed 8-bit width only */
@@ -109,17 +109,19 @@ typedef struct {
                            *   IN_RISING/OUT_RISING+CPOL combination alone,
                            *   which is why the kernel driver does not handle
                            *   CPHA separately either. */
-    uint32_t speed_hz;    /* target SCLK frequency in Hz, converted against init's aux_clk_hz */
+    uint32_t speed_hz;    /* SCLK ceiling in Hz, converted against init's aux_clk_hz */
 } Spi1DevCfg;
 
 /*
  * spi1_init — enable this channel (Pi "SPI1") through AUXENB and switch
  * GPIO19/20/21 to ALT4. CS pins such as GPIO16/18 are left alone here;
  * spi1_add_device handles them per device.
- * @aux_clk_hz: input clock of this SPI channel in Hz. It is a parameter
- *              because boards differ. Unlike clk_div in spi0.c, the target
- *              frequency is given directly and the register speed field is
- *              derived internally.
+ * @aux_clk_hz: input clock of this SPI channel in Hz, which is the core
+ *              clock. 0 takes pibase_core_clock_hz() (the firmware's value,
+ *              or the top of its range when config.txt does not pin it).
+ *              Unlike clk_div in spi0.c, the target frequency is given per
+ *              device and the speed field is derived from it, rounded so SCLK
+ *              stays at or below the target.
  * Returns 0 on success, -1 on failure (mmap and so on).
  */
 int spi1_init(uint32_t aux_clk_hz);

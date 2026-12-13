@@ -31,7 +31,10 @@ choice the Linux mainline driver makes.
  are available on every supported Pi. SCLK is the core clock divided by
  `clk_div`, and the core clock differs by board and firmware setting (a Pi Zero
  runs 250 MHz, or 400 MHz with `force_turbo`), so derive the divider from the
- frequency you want:
+ frequency you want. The divider is sized for `pibase_core_clock_hz()`: when
+ `config.txt` does not pin the core clock that is the top of its range, and
+ SCLK falls below the target whenever the firmware runs the clock lower (a
+ Zero 2 W drops from 400 to 250 MHz 60 s after boot):
  ```c
  #include "pibase.h"
  #include "spi0.h"
@@ -80,7 +83,7 @@ whose config-register access and bulk reads have different clock limits.
  #include "spi1.h"
 
  init_pilib(PIBASE_INIT_NONE);
- spi1_init(aux_clk_hz);
+ spi1_init(0);        /* 0: the core clock, from pibase_core_clock_hz() */
  ```
 
 2. Register a device. Give it a CS pin, mode and speed, and it returns a slot

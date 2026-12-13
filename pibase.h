@@ -199,13 +199,41 @@ volatile uint32_t *pibase_get_gpio_reg(void);
  * serves out-of-band. Use this instead of usleep() on OOB-reachable paths. */
 void pibase_busy_wait_ns(long ns);
 
-/* Core (VPU) clock in Hz, the source SPI0 and the BSC (I2C) blocks divide.
- * Read from /sys/kernel/debug/clk/vpu/clk_rate (root, debugfs mounted),
- * falling back to a per-model default with a warning (Pi4 500M / Pi3 and
- * Zero2W 400M / older 250M). Firmware settings move it - force_turbo takes a
- * Pi Zero from 250 to 400 MHz - so derive dividers from this, not from a
- * constant. Call after init_pilib(). */
+/* Core (VPU) clock in Hz: the clock SPI0, the BSC (I2C) blocks and the AUX
+ * SPI divide. Call after init_pilib().
+ *
+ * The firmware sets this clock, and it moves unless config.txt pins it. With
+ * no cpufreq driver asking for turbo, a Zero 2 W runs 400 MHz for the first
+ * 60 s after boot (initial_turbo) and core_freq_min (250 MHz) after that; a
+ * Pi 4 sits anywhere in 200-500 MHz. The kernel clock tree ("vpu",
+ * "aux_spi1") is computed once at boot and does not follow these changes, so
+ * it is not used while the firmware's value can be read: this reads
+ * /sys/kernel/debug/clk/fw-clk-core, which asks the firmware on every read
+ * (root, debugfs mounted).
+ *
+ * Returns the clock to derive dividers from. When the firmware's range is a
+ * single value (pinned: core_freq_min equal to core_freq, or force_turbo=1)
+ * that is the clock, and dividers hit their targets. When it is a range the
+ * clock can change under a running program, so this returns the top of the
+ * range - a divider then never runs a device above its target, and runs it at
+ * (clock now / top) of the target - and warns once on stderr. When the
+ * firmware's value cannot be read it falls back to the kernel's "vpu" value
+ * and then a per-model default (Pi4 500M / Pi3 and Zero2W 400M / older 250M),
+ * with a warning. */
 int pibase_core_clock_hz(void);
+
+/* What pibase_core_clock_hz() decided from, for callers that report the bus
+ * rate a divider gives now (now_hz / divider). The firmware fields are 0 when
+ * they cannot be read. */
+typedef struct {
+    int         basis_hz;  /* = pibase_core_clock_hz() */
+    int         now_hz;    /* firmware's current rate */
+    int         min_hz;    /* firmware's range */
+    int         max_hz;
+    bool        pinned;    /* min_hz == max_hz: the clock cannot move */
+    const char *source;    /* "firmware", "kernel" or "default" */
+} PibaseCoreClock;
+void pibase_core_clock(PibaseCoreClock *c);
 
 /* Whether DMA channel `ch` may be driven from here. The firmware leaves the
  * channels in the device tree's brcm,dma-channel-mask to the OS and keeps the

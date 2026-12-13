@@ -22,7 +22,8 @@ read through the aarch64 vDSO), while `init`/`exit`/`dump` are in-band only.
 ## How to use
 
 1. Initialise. pibase only needs the register maps, so `PIBASE_INIT_NONE` is
- enough. Passing 0 for `core_hz` auto-detects the VPU clock:
+ enough. Passing 0 for `core_hz` takes the core clock from
+ `pibase_core_clock_hz()`:
  ```c
  #include "pibase.h"
  #include "i2c1.h"
@@ -98,11 +99,13 @@ read through the aarch64 vDSO), while `init`/`exit`/`dump` are in-band only.
   failures `CLKT` cannot. Either way an error return in finite time is
   guaranteed.
 
-- SCL is derived by computing CDIV from the detected core clock, so the result
-  converges on the requested value regardless of board model. The core clock is
-  read only once at init, though, so if the governor later scales the VPU the
-  SCL drops with it. To pin it, set `core_freq` in `config.txt` or pass
-  `core_hz` explicitly to `i2c1_init`.
+- SCL is the core clock divided by CDIV, which init rounds up so SCL stays at
+  or below the requested value on any board model. The divider stays fixed
+  while the firmware moves a core clock that `config.txt` does not pin (a
+  Zero 2 W drops from 400 to 250 MHz 60 s after boot), and SCL moves with the
+  clock. The divider is then sized for the top of the clock's range, so SCL
+  only ever falls below the target. To run at the target, pin the clock:
+  `core_freq_min` equal to `core_freq`, or `force_turbo=1`.
 
 - The BCM283x/2711 BSC has a silicon bug in its clock-stretching handling.
   Sensors that do not stretch are the safest choice; otherwise lowering SCL

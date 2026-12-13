@@ -96,10 +96,11 @@
  * Returns 0 / -1. */
 int  init_spi_module(int clk_div, int dma_ch_tx, int dma_ch_rx);
 
-/* Divider that keeps SCLK at or below hz on the running core clock
- * (pibase_core_clock_hz): rounded up, and to an even value since the hardware
- * ignores bit 0. The actual SCLK is pibase_core_clock_hz() / divider.
- * Call after init_pilib(). */
+/* Divider that keeps SCLK at or below hz: sized for pibase_core_clock_hz()
+ * (the core clock, or the top of its range when config.txt does not pin it),
+ * rounded up, and to an even value since the hardware ignores bit 0. SCLK is
+ * the core clock at the moment divided by the divider, so it reaches hz only
+ * on a pinned clock. Call after init_pilib(). */
 int  spi_clkdiv_for_hz(int hz);
 
 /* Call between transfers. Useful on devices whose config-register access and

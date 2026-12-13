@@ -35,6 +35,7 @@
 
 static volatile uint32_t *s_reg      = NULL;
 static int      s_scl_hz    = 0;
+static int      s_scl_slow_hz = 0;     /* SCL at the lowest core clock: deadline basis */
 static int      s_core_hz   = 0;
 static int      s_cdiv      = 0;
 static int      s_clkt      = CLKT_DEFAULT;
@@ -51,14 +52,16 @@ static inline uint64_t s_now_ns(void)
 /* SW deadline budget for a transaction.
  * nominal = (len+2 bytes, covering the address plus slack) * 10 bits / SCL
  * stretch = worst case, assuming every byte stretches to the CLKT limit
- * budget  = 2 * (nominal + stretch) + 300 us. The 2x covers a core downclock
- * (halving SCL) and FIFO/resume overhead. Normal transfers finish at nominal;
- * this bound is only the worst-case return time on failure, a few ms. */
+ * budget  = 2 * (nominal + stretch) + 300 us, with SCL at the lowest core
+ * clock the firmware may set (the bottom of its range when config.txt does
+ * not pin it). The 2x covers FIFO/resume overhead and a clock whose range
+ * cannot be read. Normal transfers finish at nominal; this bound is only the
+ * worst-case return time on failure, a few ms. */
 static inline uint64_t s_budget_ns(int len)
 {
     uint64_t bytes = (uint64_t)len + 2;
     uint64_t bits  = bytes * 10 + bytes * (uint64_t)s_clkt;
-    return 2 * (bits * 1000000000ULL / (uint64_t)s_scl_hz) + 300000ULL;
+    return 2 * (bits * 1000000000ULL / (uint64_t)s_scl_slow_hz) + 300000ULL;
 }
 
 /* Error-path cleanup: abort the transfer in flight, clear the FIFO, clear the
@@ -348,15 +351,24 @@ int i2c1_init(int scl_hz, int core_hz)
         return -1;
     }
 
-    s_core_hz = (core_hz > 0) ? core_hz : pibase_core_clock_hz();
-    s_scl_hz  = scl_hz;
+    PibaseCoreClock cc = { 0 };
+    if (core_hz > 0) {
+        s_core_hz = core_hz;
+    } else {
+        s_core_hz = pibase_core_clock_hz();
+        pibase_core_clock(&cc);
+    }
 
-    /* CDIV must be even (the HW rounds odd values down); round explicitly so the
-     * stored value matches what the hardware uses */
-    s_cdiv = (s_core_hz / scl_hz) & ~1;
-    if (s_cdiv < 2)      s_cdiv = 2;
-    if (s_cdiv > 0xFFFE) s_cdiv = 0xFFFE;
-    s_scl_hz = s_core_hz / s_cdiv;                /* update to the actual SCL */
+    /* CDIV must be even (the HW rounds odd values down). Round up to the next
+     * even divider so SCL stays at or below scl_hz, as spi0 does. */
+    int64_t cdiv = ((int64_t)s_core_hz + scl_hz - 1) / scl_hz;
+    if (cdiv & 1)      cdiv++;
+    if (cdiv < 2)      cdiv = 2;
+    if (cdiv > 0xFFFE) cdiv = 0xFFFE;
+    s_cdiv   = (int)cdiv;
+    s_scl_hz = s_core_hz / s_cdiv;                /* the actual SCL */
+    s_scl_slow_hz = ((cc.min_hz > 0 && cc.min_hz < s_core_hz) ? cc.min_hz
+                                                              : s_core_hz) / s_cdiv;
 
     pibase_gpio_set_alt(SDA_GPIO, GPIO_ALT0);
     pibase_gpio_set_alt(SCL_GPIO, GPIO_ALT0);
@@ -384,6 +396,9 @@ int i2c1_init(int scl_hz, int core_hz)
            (unsigned)(pibase_phys_base_reg + PHYS_BSC1_OFS), SDA_GPIO, SCL_GPIO,
            s_core_hz / 1000000, s_cdiv, s_scl_hz / 1000,
            s_clkt, (int)((int64_t)s_clkt * 1000000 / s_scl_hz));
+    if (cc.now_hz && cc.now_hz != s_core_hz)
+        printf("  core clock not pinned and at %d MHz now: SCL=%dkHz until it moves\n",
+               cc.now_hz / 1000000, cc.now_hz / s_cdiv / 1000);
     return 0;
 }
 

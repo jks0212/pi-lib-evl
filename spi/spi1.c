@@ -56,7 +56,8 @@ int spi1_init(uint32_t aux_clk_hz)
         return -1;
     }
 
-    s_aux_clk_hz = aux_clk_hz;
+    /* The AUX block runs on the core clock. */
+    s_aux_clk_hz = aux_clk_hz ? aux_clk_hz : (uint32_t)pibase_core_clock_hz();
     s_active_slot = -1;
     s_selected_slot = -1;
     for (int i = 0; i < SPI1_MAX_DEVICES; i++)
@@ -92,10 +93,13 @@ int spi1_add_device(const Spi1DevCfg *cfg)
     pibase_gpio_set_mode_output(cfg->cs_gpio);
     pibase_gpio_set(cfg->cs_gpio);
 
+    /* SCLK = clk / (2 * (speed_field + 1)). Round the divider up so SCLK stays
+     * at or below speed_hz, as spi0's spi_clkdiv_for_hz does. */
     uint32_t speed_field = 0;
     if (cfg->speed_hz > 0 && s_aux_clk_hz > 0) {
-        uint32_t div = s_aux_clk_hz / (2u * cfg->speed_hz);
-        speed_field = (div > 0) ? (div - 1) : 0;
+        uint64_t two_hz = 2ull * cfg->speed_hz;
+        uint64_t div = ((uint64_t)s_aux_clk_hz + two_hz - 1) / two_hz;
+        speed_field = (div > 0x1000u) ? 0xFFFu : (div > 0 ? (uint32_t)div - 1 : 0);
     }
     if (speed_field > 0xFFFu)
         speed_field = 0xFFFu;   /* CNTL0_SPEED is 12 bits wide, so clamp */
