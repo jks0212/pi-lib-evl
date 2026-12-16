@@ -235,6 +235,100 @@ int i2c1_read_reg(uint8_t addr, uint8_t reg)
     return (ret < 0) ? ret : (int)v;
 }
 
+/* =========================================================================
+ * Split transfers (OOB-safe, no waiting): start, then poll on later cycles.
+ * ========================================================================= */
+enum { AS_IDLE = 0, AS_WRITE, AS_READ, AS_ABORT };
+static int      s_as_state = AS_IDLE;
+static int      s_as_len;
+static uint64_t s_as_deadline;
+
+/* An abort leaves the controller flushing NACK+STOP; a new ST before TA drops
+ * would be swallowed (see s_fail_cleanup). Instead of waiting for it, report
+ * busy until it is over. The abort itself is bounded by the controller: CLKT
+ * ends any stretch, and the flush is a few byte times. */
+static bool s_as_ready(void)
+{
+    if (s_as_state == AS_ABORT) {
+        if (s_reg[REG_IDX(I2C_S)] & I2C_S_TA)
+            return false;
+        s_reg[REG_IDX(I2C_S)] = I2C_S_CLKT | I2C_S_ERR | I2C_S_DONE;
+        s_as_state = AS_IDLE;
+    }
+    return s_as_state == AS_IDLE;
+}
+
+static void s_as_abort(uint32_t st)
+{
+    s_last_s = st;
+    s_reg[REG_IDX(I2C_C)] = I2C_C_I2CEN | I2C_C_CLEAR;
+    s_reg[REG_IDX(I2C_S)] = I2C_S_CLKT | I2C_S_ERR | I2C_S_DONE;
+    s_as_state = AS_ABORT;
+}
+
+int i2c1_async_write(uint8_t addr, const uint8_t *buf, int len)
+{
+    if (!s_reg || addr > 0x7F || !buf || len < 1 || len > FIFO_DEPTH)
+        return I2C1_EPARAM;
+    if (!s_as_ready())
+        return I2C1_BUSY;
+    s_setup_xfer(addr, len);
+    for (int i = 0; i < len; i++)
+        s_reg[REG_IDX(I2C_FIFO)] = buf[i];
+    s_reg[REG_IDX(I2C_C)] = I2C_C_I2CEN | I2C_C_ST;
+    s_as_len = len;
+    s_as_deadline = s_now_ns() + s_budget_ns(len);
+    s_as_state = AS_WRITE;
+    return I2C1_OK;
+}
+
+int i2c1_async_read(uint8_t addr, int len)
+{
+    if (!s_reg || addr > 0x7F || len < 1 || len > FIFO_DEPTH)
+        return I2C1_EPARAM;
+    if (!s_as_ready())
+        return I2C1_BUSY;
+    s_setup_xfer(addr, len);
+    s_reg[REG_IDX(I2C_C)] = I2C_C_I2CEN | I2C_C_ST | I2C_C_READ;
+    s_as_len = len;
+    s_as_deadline = s_now_ns() + s_budget_ns(len);
+    s_as_state = AS_READ;
+    return I2C1_OK;
+}
+
+int i2c1_async_poll(uint8_t *rx)
+{
+    if (!s_reg)
+        return I2C1_EPARAM;
+    if (s_as_state == AS_ABORT)
+        return s_as_ready() ? I2C1_EPARAM : I2C1_BUSY;
+    if (s_as_state == AS_IDLE || (s_as_state == AS_READ && !rx))
+        return I2C1_EPARAM;
+
+    uint32_t st = s_reg[REG_IDX(I2C_S)];
+    if (st & (I2C_S_CLKT | I2C_S_ERR)) {
+        s_as_abort(st);
+        return (st & I2C_S_CLKT) ? I2C1_ECLKT : I2C1_ENACK;
+    }
+    if (!(st & I2C_S_DONE)) {
+        if (s_now_ns() > s_as_deadline) {
+            s_as_abort(st);
+            return I2C1_ETIMEOUT;
+        }
+        return I2C1_BUSY;
+    }
+
+    int ret = I2C1_OK;
+    if (s_as_state == AS_READ) {
+        int got = s_drain_rx(rx, 0, s_as_len);
+        if (got != s_as_len)
+            ret = I2C1_ESHORT;
+    }
+    s_reg[REG_IDX(I2C_S)] = I2C_S_DONE;
+    s_as_state = AS_IDLE;
+    return ret;
+}
+
 int i2c1_set_stretch_timeout(int scl_cycles)
 {
     if (!s_reg || scl_cycles < 0 || scl_cycles > 0xFFFF)
@@ -259,6 +353,7 @@ int i2c1_bus_recover(void)
 
     /* discard the transfer in flight, then reclaim the pins */
     s_fail_cleanup(s_reg[REG_IDX(I2C_S)]);
+    s_as_state = AS_IDLE;
     pibase_gpio_clear(SDA_GPIO);              /* pre-clear so switching to output drives low */
     pibase_gpio_clear(SCL_GPIO);
     pibase_gpio_set_mode_input(SDA_GPIO);     /* release SDA */

@@ -6,8 +6,8 @@ path, works by polling, and supports SCL from Standard mode (100 kHz) up to
 Fast mode Plus (1 MHz).
 
 The transfer path is designed to make no syscalls at all, so it can be called
-straight from a real-time (OOB) loop. `write`/`read`/`read_regs`/`bus_recover`
-use only register polling and `clock_gettime(CLOCK_MONOTONIC)` (a pure memory
+straight from a real-time (OOB) loop. `write`/`read`/`read_regs`/`bus_recover` and the split
+`async_write`/`async_read`/`async_poll` use only register polling and `clock_gettime(CLOCK_MONOTONIC)` (a pure memory
 read through the aarch64 vDSO), while `init`/`exit`/`dump` are in-band only.
 
 ## Dependency
@@ -56,7 +56,23 @@ read through the aarch64 vDSO), while `init`/`exit`/`dump` are in-band only.
  }
  ```
 
-4. Clean up:
+4. Split transfers. The calls above wait until the transfer is over. For a
+ periodic real-time loop, start a transfer (up to 16 bytes), return, and poll
+ it on a later cycle; no call waits. A register read is a write of the
+ register number, then a read (STOP in between):
+ ```c
+ /* cycle n */
+ i2c1_async_write(addr, &reg, 1);
+ /* cycle n+1: I2C1_BUSY while it runs */
+ if (i2c1_async_poll(NULL) == I2C1_OK)
+    i2c1_async_read(addr, len);
+ /* cycle n+2 */
+ if (i2c1_async_poll(buf) == I2C1_OK) { /* buf holds len bytes */ }
+ ```
+ On an error the poll aborts the transfer and returns at once; the next start
+ returns `I2C1_BUSY` until the controller has finished the abort.
+
+5. Clean up:
  ```c
  i2c1_exit();
  ```

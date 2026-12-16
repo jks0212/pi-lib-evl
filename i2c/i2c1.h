@@ -34,9 +34,10 @@
  * Drives the BSC1 registers (base+0x804000) through a direct mmap instead of
  * the kernel i2c-dev (ioctl) path. SCL from 10 kHz to 1 MHz is supported.
  *
- * * Every transfer API blocks (busy-poll). There is no asynchronous split pair
- *   like spi0's start/collect, so a transaction occupies the calling thread
- *   for its whole duration. The bus time of an N-byte register read is roughly
+ * * The plain transfer API blocks (busy-poll): a transaction occupies the
+ *   calling thread for its whole duration. The split i2c1_async_* calls
+ *   below start a transfer and return, for loops that cannot afford that.
+ *   The bus time of an N-byte register read is roughly
  *   (N+3) * 9 bits / SCL — for 6 bytes that is about 0.84 ms at 100 kHz,
  *   0.21 ms at 400 kHz and 0.08 ms at 1 MHz. Check that share against your
  *   loop period before calling this periodically. Clock stretching adds to it.
@@ -183,6 +184,35 @@ int  i2c1_read(uint8_t addr, uint8_t *buf, int len);
 int  i2c1_write_reg(uint8_t addr, uint8_t reg, uint8_t val);
 int  i2c1_read_reg(uint8_t addr, uint8_t reg);
 int  i2c1_read_regs(uint8_t addr, uint8_t reg, uint8_t *buf, int len);
+
+/*
+ * Split (non-blocking) transfers — all [OOB-safe], none of them waits.
+ * For a periodic real-time loop that must not spend a whole transaction in
+ * one cycle: start a transfer, return, and poll it on a later cycle. Each call
+ * costs a handful of register accesses.
+ *   i2c1_async_write : [S][addr W][buf..][P]. 1 <= len <= 16 (the FIFO).
+ *   i2c1_async_read  : [S][addr R][len bytes][P]. 1 <= len <= 16; the bytes
+ *                      stay in the FIFO until i2c1_async_poll collects them.
+ *                      A register read is a write of the register number
+ *                      followed by this read (STOP in between, no Sr).
+ *   i2c1_async_poll  : I2C1_BUSY while the transfer runs, I2C1_OK when it has
+ *                      finished (a read copies its bytes into rx, which must
+ *                      hold len bytes), or a negative error. On an error or
+ *                      when the SW deadline (as for the blocking calls) has
+ *                      passed, it aborts the transfer with CLEAR and returns
+ *                      at once; the controller then flushes NACK+STOP by
+ *                      itself, and the next start returns I2C1_BUSY until
+ *                      that has finished instead of waiting for it.
+ *                      With nothing in flight it returns I2C1_EPARAM.
+ * The start calls return I2C1_OK, I2C1_BUSY (a transfer or an abort is still
+ * in flight) or I2C1_EPARAM. Do not mix them with the blocking calls while a
+ * split transfer is in flight. If an abort never finishes (SDA held low), the
+ * start calls keep returning I2C1_BUSY; i2c1_bus_recover() clears that state.
+ */
+#define I2C1_BUSY   1
+int  i2c1_async_write(uint8_t addr, const uint8_t *buf, int len);
+int  i2c1_async_read(uint8_t addr, int len);
+int  i2c1_async_poll(uint8_t *rx);
 
 /*
  * i2c1_bus_recover — try to free a stuck bus. [OOB-safe, about 200 us]
