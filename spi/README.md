@@ -127,3 +127,12 @@ whose config-register access and bulk reads have different clock limits.
 - The CS pins of `spi1` stay plain GPIO outputs rather than ALT4. Only
   SCK/MOSI/MISO switch to ALT4.
 - `spi1` cleanly supports mode0 and mode3 only.
+- `spi1` waits out each chunk of up to 3 bytes on the CPU clock for its shift
+  time before it reads STAT_BUSY, then reads it every 250 ns. With the core
+  clock right (pinned, or given to `spi1_init`) a chunk costs 1 read at 8 MHz
+  and 3 at 2 MHz, against 22 and 80 when STAT was polled back to back, so the
+  wait barely touches the peripheral bus the other cores also use. With the
+  clock overestimated the first wait ends early and the 250 ns reads make up
+  the rest. A chunk still busy 4x its shift time plus 20 us after the write is
+  abandoned: the FIFOs are cleared and the call returns `SPI1_ETIMEDOUT`
+  (`spi1_timeouts()` counts them), so a hung channel cannot hold the caller.

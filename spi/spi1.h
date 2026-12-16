@@ -138,13 +138,24 @@ int spi1_add_device(const Spi1DevCfg *cfg);
 /*
  * spi1_transfer — polled SPI transfer with the slot's device (len bytes,
  * fixed 8-bit width). Drives CS (the slot's cs_gpio) low, applies CNTL0/CNTL1
- * (mode + speed), writes the IO register per byte while polling STAT_BUSY,
+ * (mode + speed), writes the IO register in chunks of up to 3 bytes,
  * then raises CS. A NULL rx discards the received data.
  * Because it busy-waits it can be called from OOB context (no syscalls), but
- * it occupies that thread for the whole polling time.
- * Returns 0 on success, -1 on an invalid slot.
+ * it occupies that thread for the whole wait.
+ * Each chunk of up to 3 bytes is waited out on the CPU clock for its shift
+ * time before STAT_BUSY is read, so a normal chunk costs one or two register
+ * reads on the peripheral bus. If the channel is still busy 4x the shift time
+ * plus 20 us after the IO write, the FIFOs are cleared, the next begin
+ * reprograms CNTL0/1, and SPI1_ETIMEDOUT is returned; rx is not written for
+ * that chunk or after it.
+ * Returns 0 on success, -1 on an invalid slot, SPI1_ETIMEDOUT on a hung
+ * channel.
  */
+#define SPI1_ETIMEDOUT  (-2)
 int spi1_transfer(int slot, const uint8_t *tx, uint8_t *rx, int len);
+
+/* spi1_timeouts — number of chunks that timed out since spi1_init. */
+uint32_t spi1_timeouts(void);
 
 /*
  * Split-transfer API: CS stays low from spi1_begin() through spi1_end().

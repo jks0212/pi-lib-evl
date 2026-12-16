@@ -24,7 +24,10 @@
 
 #include "spi1.h"
 
+#include <time.h>
+
 static volatile uint32_t *s_aux_reg = NULL;
+static uint32_t           s_timeouts = 0;
 static uint32_t           s_aux_clk_hz = 0;
 static int                s_active_slot = -1;   /* device the last transfer actually programmed (-1 = unknown) */
 static int                s_selected_slot = -1; /* device in a split transfer holding CS low */
@@ -35,7 +38,56 @@ typedef struct {
     uint32_t cntl0_base;   /* ENABLE|MSBF_OUT|mode bits; only speed is OR'd per transfer */
     uint32_t cntl1;
     uint32_t speed_field;  /* value for CNTL0_SPEED_MASK, already shifted */
+    int64_t  bit_ns;       /* one SCLK period */
 } spi1_dev_t;
+
+/* Gap between STAT reads once a chunk has outlived its shift time. Short
+ * enough that a chunk ends at most this late, long enough that a channel
+ * clocked slower than assumed is read a few times a microsecond, not every
+ * bus round trip. */
+#define SPI1_POLL_GAP_NS   250
+/* Core clock assumed for the shift time when init was given none. The lowest
+ * core clock makes the longest bit, so the first wait is never too short to
+ * be safe, only longer than needed. */
+#define SPI1_MIN_CORE_HZ   250000000ull
+
+static int64_t s_now_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+
+/*
+ * Wait for the chunk written at t0 to finish shifting. The shift time is
+ * spent on the CPU clock, which does not touch the peripheral bus; tight STAT
+ * polling did hundreds of bus reads per chunk and slowed peripheral access on
+ * the other cores. STAT is read only after that, then once per
+ * SPI1_POLL_GAP_NS. Each STAT read follows the clock read it is judged by, so
+ * a wait that was preempted past the limit still gets one look at STAT before
+ * it reports a hang.
+ */
+static int s_wait_chunk(const spi1_dev_t *d, int chunk, int64_t t0)
+{
+    int64_t shift = (int64_t)(chunk * 8 + 1) * d->bit_ns;   /* +1 bit: BUSY drops after the last edge */
+    int64_t limit = 4 * shift + 20000;
+    int64_t now;
+
+    do {
+        now = s_now_ns();
+    } while (now - t0 < shift);
+
+    for (;;) {
+        if (!(s_aux_reg[AUX_SPI1_STAT] & STAT_BUSY))
+            return 0;
+        if (now - t0 >= limit)
+            return -1;
+        int64_t next = now + SPI1_POLL_GAP_NS;
+        do {
+            now = s_now_ns();
+        } while (now < next);
+    }
+}
 
 static spi1_dev_t s_dev[SPI1_MAX_DEVICES];
 
@@ -60,6 +112,7 @@ int spi1_init(uint32_t aux_clk_hz)
     s_aux_clk_hz = aux_clk_hz ? aux_clk_hz : (uint32_t)pibase_core_clock_hz();
     s_active_slot = -1;
     s_selected_slot = -1;
+    s_timeouts = 0;
     for (int i = 0; i < SPI1_MAX_DEVICES; i++)
         s_dev[i].used = false;
 
@@ -123,6 +176,8 @@ int spi1_add_device(const Spi1DevCfg *cfg)
     s_dev[slot].cntl0_base   = cntl0;
     s_dev[slot].cntl1        = CNTL1_MSBF_IN;
     s_dev[slot].speed_field  = speed_field << CNTL0_SPEED_SHIFT;
+    uint64_t clk = s_aux_clk_hz ? s_aux_clk_hz : SPI1_MIN_CORE_HZ;
+    s_dev[slot].bit_ns       = (int64_t)((2ull * (speed_field + 1) * 1000000000ull + clk - 1) / clk);
 
     return slot;
 }
@@ -176,7 +231,14 @@ int spi1_transfer_selected(int slot, const uint8_t *tx, uint8_t *rx, int len)
             data |= (uint32_t)out << (8 * (2 - k));
         }
         s_aux_reg[AUX_SPI1_IO] = data;
-        while (s_aux_reg[AUX_SPI1_STAT] & STAT_BUSY) { /* spin */ }
+        if (s_wait_chunk(&s_dev[slot], chunk, s_now_ns()) < 0) {
+            uint32_t cntl0 = s_aux_reg[AUX_SPI1_CNTL0];
+            s_aux_reg[AUX_SPI1_CNTL0] = cntl0 | CNTL0_CLEARFIFO;
+            s_aux_reg[AUX_SPI1_CNTL0] = cntl0;
+            s_active_slot = -1;
+            s_timeouts++;
+            return SPI1_ETIMEDOUT;
+        }
 
         /* Always perform the IO register read; it also drains the receive
          * FIFO/latch, so it must happen even when rx == NULL. A real bug in an
@@ -226,6 +288,11 @@ int spi1_transfer(int slot, const uint8_t *tx, uint8_t *rx, int len)
     int rc = spi1_transfer_selected(slot, tx, rx, len);
     int end_rc = spi1_end(slot);
     return rc < 0 ? rc : end_rc;
+}
+
+uint32_t spi1_timeouts(void)
+{
+    return s_timeouts;
 }
 
 void spi1_exit(void)
