@@ -30,6 +30,15 @@ static int               s_dma_ch_rx;
 static volatile uint32_t *s_spi_reg    = NULL;
 static uint32_t          s_dma_xfer_n  = 0;   /* byte count of in-flight DMA */
 
+/* spi_pio_* — the open CPU-driven transfer */
+#define SPI_PIO_FIFO_BYTES 64u
+static struct {
+    const uint8_t *tx;
+    uint8_t       *rx;
+    uint32_t       n, ti, ri;
+    bool           open;
+} s_pio;
+
 static DMA_CB  *s_tx_cb(void)   { return (DMA_CB  *)((char *)pibase_get_spi_buf() + SPI_TX_CB_OFS);   }
 static DMA_CB  *s_rx_cb(void)   { return (DMA_CB  *)((char *)pibase_get_spi_buf() + SPI_RX_CB_OFS);   }
 static uint8_t *s_tx_data(void) { return (uint8_t *)((char *)pibase_get_spi_buf() + SPI_TX_DATA_OFS); }
@@ -133,7 +142,7 @@ void exit_spi_module(void)
 
 int spi_poll_xfer(const uint8_t *tx, uint8_t *rx, size_t len)
 {
-    if (!s_initialized || !tx || len == 0) return -1;
+    if (!s_initialized || !tx || len == 0 || s_pio.open) return -1;
 
     /* The BCM SPI DLEN register is meant for DMA, but if a previous DMA
      * transfer ended leaving DLEN=N, poll mode also holds CS for N bytes and
@@ -167,6 +176,70 @@ int spi_poll_xfer(const uint8_t *tx, uint8_t *rx, size_t len)
 }
 
 /* =========================================================================
+ * spi_pio_* — non-blocking CPU-driven transfer
+ *
+ * Same register sequence as spi_poll_xfer, split so the caller never waits:
+ * the FIFOs (64 bytes each way) absorb the gap between polls. The shift clock
+ * stops by itself when the TX FIFO runs dry or the RX FIFO is full, so a late
+ * poll only delays the transfer; it never loses or adds bytes.
+ * ========================================================================= */
+static void pio_move(void)
+{
+    uint32_t cs = s_spi_reg[SPI_CS_REG];
+    while ((cs & SPI_CS_RXD) && s_pio.ri < s_pio.n) {
+        s_pio.rx[s_pio.ri++] = (uint8_t)(s_spi_reg[SPI_FIFO] & 0xFFu);
+        cs = s_spi_reg[SPI_CS_REG];
+    }
+    while ((cs & SPI_CS_TXD) && s_pio.ti < s_pio.n) {
+        s_spi_reg[SPI_FIFO] = s_pio.tx[s_pio.ti++];
+        cs = s_spi_reg[SPI_CS_REG];
+    }
+}
+
+int spi_pio_start(const uint8_t *tx, uint8_t *rx, uint32_t n)
+{
+    if (!s_initialized || !tx || !rx || n == 0) return -1;
+    if (s_pio.open || s_dma_xfer_n != 0) return -1;
+    s_pio.tx = tx;
+    s_pio.rx = rx;
+    s_pio.n  = n;
+    s_pio.ti = 0;
+    s_pio.ri = 0;
+    s_pio.open = true;
+    /* DLEN=0 and one atomic CLEAR|TA write, as in spi_poll_xfer. */
+    s_spi_reg[SPI_DLEN]   = 0;
+    s_spi_reg[SPI_CS_REG] = SPI_CS_CS0 | SPI_CS_CLEAR_TX |
+                             SPI_CS_CLEAR_RX | SPI_CS_TA;
+    /* The TX FIFO was just cleared, so its 64 bytes take writes without a TXD
+     * check each (as the Linux driver does); polls top up the rest. */
+    uint32_t blind = n < SPI_PIO_FIFO_BYTES ? n : SPI_PIO_FIFO_BYTES;
+    while (s_pio.ti < blind)
+        s_spi_reg[SPI_FIFO] = tx[s_pio.ti++];
+    return 0;
+}
+
+int spi_pio_poll(void)
+{
+    if (!s_pio.open) return -1;
+    pio_move();
+    if (s_pio.ri < s_pio.n) return (int)s_pio.ri;
+    /* The last byte is in, so the shift is over; DONE follows within a clock.
+     * Bounded so a wedged peripheral cannot hang an RT caller. */
+    for (int i = 0; i < 1000 && !(s_spi_reg[SPI_CS_REG] & SPI_CS_DONE); i++) {}
+    s_spi_reg[SPI_CS_REG] = SPI_CS_CS0;
+    s_pio.open = false;
+    return (int)s_pio.n;
+}
+
+void spi_pio_abort(void)
+{
+    if (!s_pio.open) return;
+    s_spi_reg[SPI_CS_REG] = SPI_CS_CS0 | SPI_CS_CLEAR_TX | SPI_CS_CLEAR_RX;
+    s_spi_reg[SPI_CS_REG] = SPI_CS_CS0;
+    s_pio.open = false;
+}
+
+/* =========================================================================
  * spi_dma_xfer — DMA-driven SPI transfer
  *
  * TX DMA CB:  uncached memory  →  SPI FIFO   (paced by SPI TX DREQ)
@@ -176,7 +249,7 @@ int spi_poll_xfer(const uint8_t *tx, uint8_t *rx, size_t len)
  * ========================================================================= */
 int spi_dma_xfer(const uint8_t *tx, uint8_t *rx, uint32_t n)
 {
-    if (!s_initialized)             return -1;
+    if (!s_initialized || s_pio.open) return -1;
     if (!tx || !rx || n == 0 || n > SPI_MAX_XFER) return -1;
 
     uint8_t *td  = s_tx_data();
@@ -237,7 +310,7 @@ int spi_dma_start(const uint8_t *tx, uint32_t n)
 
 int spi_dma_start_ex(const uint8_t *tx, uint32_t n, bool reset_channels)
 {
-    if (!s_initialized)             return -1;
+    if (!s_initialized || s_pio.open) return -1;
     if (!tx || n == 0 || n > SPI_MAX_XFER) return -1;
 
     uint8_t *td  = s_tx_data();

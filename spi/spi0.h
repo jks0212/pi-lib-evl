@@ -113,6 +113,23 @@ void exit_spi_module(void);
 /* Blocking CPU-polled transfer. A NULL rx discards received data. 0 / -1. */
 int spi_poll_xfer(const uint8_t *tx, uint8_t *rx, size_t len);
 
+/*
+ * OOB-safe non-blocking CPU-driven transfer: no DMA, so nothing of it goes
+ * through DRAM, and the caller can use the first received bytes while the rest
+ * is still shifting.
+ *   start  asserts CS, writes as much of tx as the TX FIFO takes and returns.
+ *          tx and rx must stay valid until the transfer is over. -1 if a
+ *          transfer (this kind or DMA) is still open.
+ *   poll   tops up the TX FIFO, drains the RX FIFO into rx and returns how many
+ *          bytes have been received so far (rx[0..ret) are valid); once it
+ *          returns n the transfer is over and CS is released. -1 if no transfer.
+ *   abort  ends an open transfer at once (CS released, FIFOs cleared).
+ * Nothing waits: call poll as often as needed. 1 <= n.
+ */
+int  spi_pio_start(const uint8_t *tx, uint8_t *rx, uint32_t n);
+int  spi_pio_poll(void);
+void spi_pio_abort(void);
+
 /* Runs TX and RX DMA together, blocking until completion via usleep(), so it
  * is NOT safe in OOB context. 1 <= n <= SPI_MAX_XFER.
  * Returns 0 / -1 (DMA error) / -2 (timeout). */
